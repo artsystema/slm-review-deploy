@@ -468,8 +468,10 @@ pixels rather than the layers:
   published before scan times existed. The value axis is capped at the 98th
   percentile of the plotted values so a single long pause does not flatten
   the build; a value above the cap is drawn on the top edge, and the tooltip
-  always gives the exact figure. A planned 0 is a real plan (a layer with
-  nothing to expose); a missing value is a gap. The card is hidden for a
+  always gives the exact figure. Layers the job plans at 0 s (nothing to
+  expose, only a recoat) are left out of all three lines, the axis and the
+  header figure, and the lines join across them; the tooltip on such a layer
+  still gives its values. A missing value is a gap. The card is hidden for a
   session with none of the three.
 - Series are recomputed when layers arrive, not when the selection moves.
   Stepping a layer redraws the frame, the sidebar, the playhead and the chart

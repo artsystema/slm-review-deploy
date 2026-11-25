@@ -56,9 +56,10 @@ import {
 // 2026-10-17: chart axis helpers and new translation keys; both tokens moved.
 // 2026-10-29: chart details and optional-channel visibility added core helpers.
 // 2026-11-25: the layer's scan time added a core helper and translation keys;
-// the time-per-layer chart added scanSeries/quantile and more keys (-2).
-} from './review-core.js?v=20261125-2';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261125-2';
+// the time-per-layer chart added scanSeries/quantile and more keys (-2),
+// then skipped planned-0 layers (-3).
+} from './review-core.js?v=20261125-3';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261125-3';
 import { createDecisionPanel } from './decision-panel.js?v=20261006';
 
 const LANGUAGE_KEY = 'slm-review-language';
@@ -3197,11 +3198,16 @@ function renderScanChart() {
     legendEntry(t('scan_chart.planned'), colors.planned, !has(values.planned)),
     legendEntry(t('scan_chart.cycle'), colors.cycle, !has(values.cycle)),
   );
-  const latest = [...values.measured].reverse().find(value => value != null);
+  // Planned-0 layers are left out of the plot, the axis and the label alike.
+  const shown = points => points.map((value, position) => (values.skip[position] ? null : value));
+  const measured = shown(values.measured);
+  const planned = shown(values.planned);
+  const cycle = shown(values.cycle);
+  const latest = [...measured].reverse().find(value => value != null);
   el('scan-label').textContent = latest == null ? '--' : t('scan.measured', { measured: formatScanDuration(latest) });
   if (!state.layers.length) { keepChartBase('#scan-chart', surface); return; }
   const minutes = points => points.map(value => (value == null ? null : value / 60));
-  const cap = quantile([...values.measured, ...values.planned, ...values.cycle], 0.98) ?? 0;
+  const cap = quantile([...measured, ...planned, ...cycle], 0.98) ?? 0;
   const axis = niceTicks(0, cap / 60, 4, 1);
   const decimals = tickDecimals(axis.step);
   const frame = chartFrame(context, width, height, [
@@ -3209,11 +3215,12 @@ function renderScanChart() {
   ]);
   drawAxes(context, frame);
   const [lane] = frame.lanes;
-  drawLine(context, minutes(values.cycle), frame, lane, colors.cycle);
-  drawLine(context, minutes(values.measured), frame, lane, colors.measured);
+  const skip = values.skip;
+  drawLine(context, minutes(cycle), frame, lane, colors.cycle, false, [], skip);
+  drawLine(context, minutes(measured), frame, lane, colors.measured, false, [], skip);
   // Dashed and on top: the plan usually sits on the measurement, and drawn
   // underneath it would vanish.
-  drawLine(context, minutes(values.planned), frame, lane, colors.planned, false, [4, 3]);
+  drawLine(context, minutes(planned), frame, lane, colors.planned, false, [4, 3], skip);
   keepChartBase('#scan-chart', surface, frame);
 }
 
@@ -3411,7 +3418,11 @@ function argonUnits() {
  * per point: stroking inside the loop re-rasterises the whole path every time,
  * which turned a four-thousand-layer argon chart into half a second of work.
  */
-function drawLine(context, points, frame, lane, color, stepped = false, dash = []) {
+/**
+ * `skip` (optional, per layer) names positions to leave out without breaking
+ * the line: the line joins the values either side. A plain null is a gap.
+ */
+function drawLine(context, points, frame, lane, color, stepped = false, dash = [], skip = null) {
   context.strokeStyle = color;
   context.lineWidth = 2;
   context.setLineDash(dash);
@@ -3420,6 +3431,7 @@ function drawLine(context, points, frame, lane, color, stepped = false, dash = [
   let open = false;
   let previousY = 0;
   for (const { index, value } of samples) {
+    if (value == null && skip?.[index]) continue;
     if (value == null) {
       if (open) context.stroke();
       open = false;
