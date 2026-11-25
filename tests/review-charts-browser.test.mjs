@@ -161,7 +161,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.equal(await page.locator('#scan-chart-card').isVisible(), true);
       assert.equal(await page.locator('#metrics-grid').getAttribute('data-layout'), 'quality-curve-argon-scan');
       assert.deepEqual(await page.locator('#scan-legend span').allTextContents(), ['Measured scan', 'Planned scan', 'Layer cycle']);
-      assert.equal(await page.locator('#scan-label').textContent(), '≈ 26s', 'the label is the newest measured scan');
+      assert.equal(await page.locator('#scan-label').textContent(), '≈ 8m 46s', 'the label skips the newest layer, planned at 0 s');
       const defect = await page.locator('#defect-chart').boundingBox();
       const argon = await page.locator('#argon-chart').boundingBox();
       const curve = await page.locator('#curve-chart').boundingBox();
@@ -198,7 +198,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.match(await page.locator('#curve-chart-tooltip').textContent(), /Layer \d+.*Observed length.*Span.*Rule severity/s);
       await page.mouse.move(scan.x + scan.width - 2, scan.y + scan.height * 0.45);
       await page.locator('#scan-chart-tooltip', { hasText: 'Layer 2354' }).waitFor();
-      assert.match(await page.locator('#scan-chart-tooltip').textContent(), /Measured scan.*26s.*Planned scan.*0s.*Layer cycle.*1m/s, 'a planned zero reads as 0s, not as missing');
+      assert.match(await page.locator('#scan-chart-tooltip').textContent(), /Measured scan.*26s.*Planned scan.*0s.*Layer cycle.*1m/s, 'a skipped layer still reports its values on hover');
       await page.mouse.move(scan.x + 1, scan.y + scan.height * 0.45);
       await page.locator('#scan-chart-tooltip', { hasText: 'Layer 1755' }).waitFor();
       assert.match(await page.locator('#scan-chart-tooltip').textContent(), /Measured scan.*not reported.*Layer cycle.*not reported/s, 'the first layer has no cycle and no scan');

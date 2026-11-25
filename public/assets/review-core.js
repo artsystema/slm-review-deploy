@@ -156,6 +156,11 @@ export function curveSeries(layers) {
  * time on a live watch -- a replay's capture times are when it was replayed --
  * and only between consecutive layer numbers, so a gap in the published
  * layers does not read as one very slow layer.
+ *
+ * `skip` marks layers the job plans no scan for (a planned 0 s: nothing to
+ * expose, only a recoat). The chart leaves them out and joins its lines across
+ * them, so a build that alternates exposed and empty layers reads as its
+ * exposed layers rather than as a sawtooth.
  */
 export function scanSeries(layers) {
   const seconds = value => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
@@ -166,10 +171,12 @@ export function scanSeries(layers) {
     const gap = (Date.parse(layer.captured_at) - Date.parse(previous.captured_at)) / 1000;
     return Number.isFinite(gap) && gap >= 0 ? gap : null;
   });
+  const planned = layers.map(layer => seconds(layer.analysis?.scan?.planned_s));
   return {
     measured: layers.map(layer => seconds(layer.analysis?.scan?.measured_s)),
-    planned: layers.map(layer => seconds(layer.analysis?.scan?.planned_s)),
+    planned,
     cycle,
+    skip: planned.map(value => value === 0),
   };
 }
 

@@ -196,6 +196,7 @@ describe('scanSeries', () => {
     ]);
     assert.deepEqual(series.measured, [520.7, 5.3, null, null]);
     assert.deepEqual(series.planned, [515.3, 0, null, null]);
+    assert.deepEqual(series.skip, [false, true, false, false], 'only a planned 0 is skipped; a missing plan is not');
   });
 
   it('measures the cycle only between consecutive layers of a live watch', () => {
