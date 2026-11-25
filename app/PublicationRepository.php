@@ -195,6 +195,7 @@ final class PublicationRepository
                     renewal_unrenewed_frac = :unrenewed,
                     dark_curve_skeleton_pixels = :curve_pixels,
                     dark_curve_span_px = :curve_span, dark_curve_severity = :curve_severity,
+                    layer_scan_measured_s = :scan_measured, layer_scan_planned_s = :scan_planned,
                     argon_combined_value = :combined_value, argon_combined_state = :combined_state,
                     argon_units = :units, argon_channels_json = :channels, preview_sha256 = :preview
               WHERE id = :id'
@@ -206,6 +207,8 @@ final class PublicationRepository
             'curve_pixels' => $summary['dark_curve_skeleton_pixels'],
             'curve_span' => $summary['dark_curve_span_px'],
             'curve_severity' => $summary['dark_curve_severity'],
+            'scan_measured' => $summary['layer_scan_measured_s'],
+            'scan_planned' => $summary['layer_scan_planned_s'],
             'combined_value' => $summary['combined_value'],
             'combined_state' => $summary['combined_state'],
             'units' => $summary['units'],

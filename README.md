@@ -87,7 +87,8 @@ paths are examples only; substitute the cPanel account's actual home path.
    then `migrations/006_job_descriptor.sql`, then `migrations/007_session_ends.sql`,
    then `migrations/008_layer_reviews.sql`, then
    `migrations/009_layer_summary_renewal.sql`, then
-   `migrations/010_layer_summary_dark_curve.sql`,
+   `migrations/010_layer_summary_dark_curve.sql`, then
+   `migrations/011_layer_summary_scan_time.sql`,
    with phpMyAdmin into the new database.
    Later migrations are required when upgrading an existing install:
    002 adds the index behind the build-ordered timeline, 003 records which
@@ -109,6 +110,11 @@ paths are examples only; substitute the cPanel account's actual home path.
    adds dark-curve length, span, and rule severity for the session chart. Old
    publications are likewise backfilled from immutable manifests in bounded
    batches; a bundle that predates the detector stays missing rather than zero.
+   Import 011 before deploying the code that reads it: it adds the measured and
+   planned layer scan times for the **Time per layer** chart, and without it
+   both the timeline request and every ingest fail on the missing columns.
+   Older rows are backfilled from their manifests the same way; layers
+   published before the monitor measured scan times stay *not recorded*.
 
    **Deploy this service before the monitor that sends `run.mode`.** The
    validator accepts the field as optional, so a reviewer updated first is happy
@@ -443,6 +449,28 @@ pixels rather than the layers:
   that legend entry.
 - The selected layer's deficit area, unrenewed area, confidence and state are
   separate bordered tiles, styled like the monitor's defect stats.
+- Under the tiles, **Scan time** follows **Captured**: how long the printer
+  spent exposing that layer, for example `≈ 8m 46s (plan 8m 32s)`. The
+  measured figure comes from a live FTP watch and the plan from the job
+  descriptor; either may be absent, and a bundle with neither reads
+  *not recorded*. Hover the value for how it is measured. The numbers are the
+  monitor's `layer_scan_measured_seconds` and `layer_scan_planned_seconds`
+  layer metrics. The sidebar reads them from the layer detail; the build chart
+  below reads them from the session index (migration 011). Layers published
+  before the monitor sent them stay *not recorded*. The monitor also writes it
+  into the bar burned onto each image, after the date
+  (`... | 2026-11-25 12:53 +0200 | scan ~8m 46s (plan 8m 32s)`).
+- **Time per layer** is the fourth build chart, beside dark curve when argon
+  is shown. It plots, in minutes per layer, the measured scan, the job file's
+  planned scan (dashed), and the layer cycle: the time between consecutive
+  layers' captures, drawn only on a live watch (`run_mode` `watch`) and only
+  between consecutive layer numbers. The cycle therefore also covers layers
+  published before scan times existed. The value axis is capped at the 98th
+  percentile of the plotted values so a single long pause does not flatten
+  the build; a value above the cap is drawn on the top edge, and the tooltip
+  always gives the exact figure. A planned 0 is a real plan (a layer with
+  nothing to expose); a missing value is a gap. The card is hidden for a
+  session with none of the three.
 - Series are recomputed when layers arrive, not when the selection moves.
   Stepping a layer redraws the frame, the sidebar, the playhead and the chart
   marker only.
