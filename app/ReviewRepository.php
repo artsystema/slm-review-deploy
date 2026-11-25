@@ -10,9 +10,10 @@ use PDOStatement;
 final class ReviewRepository
 {
     /** The shape `summary_version` marks a row as having been written in.
-     *  3 adds dark-curve geometry/severity (migration 010); rows at an older
+     *  3 adds dark-curve geometry/severity (migration 010); 4 adds the
+     *  measured and planned layer scan times (migration 011). Rows at an older
      *  version are re-summarised from their manifest like unsummarised ones. */
-    public const SUMMARY_VERSION = 3;
+    public const SUMMARY_VERSION = 4;
 
     /** At most this many rows are summarised on any one read, so a first
      *  request against a long history cannot run past the execution limit.
@@ -180,6 +181,7 @@ final class ReviewRepository
         $sql = 'SELECT p.id, p.run_local_id, p.run_mode, p.layer_index, p.captured_at, p.analysis_status,
                        p.severity, p.summary_version, p.deficit_area_frac, p.renewal_unrenewed_frac,
                        p.dark_curve_skeleton_pixels, p.dark_curve_span_px, p.dark_curve_severity,
+                       p.layer_scan_measured_s, p.layer_scan_planned_s,
                        p.argon_combined_value, p.argon_combined_state, p.argon_units, p.argon_channels_json,
                        p.preview_sha256,
                        CASE WHEN p.summary_version IS NULL OR p.summary_version < ' . self::SUMMARY_VERSION . '
@@ -229,6 +231,13 @@ final class ReviewRepository
                          'span_px' => $summary['dark_curve_span_px'],
                          'severity' => $summary['dark_curve_severity'],
                      ],
+                    // Seconds the printer spent exposing the layer: measured on
+                    // a live watch, planned by the job file. Null is "not
+                    // recorded", never zero; a planned 0 is a real plan.
+                    'scan' => [
+                        'measured_s' => $summary['layer_scan_measured_s'],
+                        'planned_s' => $summary['layer_scan_planned_s'],
+                    ],
                 ],
                 'argon_snapshot' => [
                     'channels' => $summary['channels'],
@@ -275,6 +284,7 @@ final class ReviewRepository
                         renewal_unrenewed_frac = :unrenewed,
                         dark_curve_skeleton_pixels = :curve_pixels,
                         dark_curve_span_px = :curve_span, dark_curve_severity = :curve_severity,
+                        layer_scan_measured_s = :scan_measured, layer_scan_planned_s = :scan_planned,
                         argon_combined_value = :combined_value, argon_combined_state = :combined_state,
                         argon_units = :units, argon_channels_json = :channels, preview_sha256 = :preview
                   WHERE id = :id AND (summary_version IS NULL OR summary_version < :current)'
@@ -288,6 +298,8 @@ final class ReviewRepository
                     'curve_pixels' => $summary['dark_curve_skeleton_pixels'],
                     'curve_span' => $summary['dark_curve_span_px'],
                     'curve_severity' => $summary['dark_curve_severity'],
+                    'scan_measured' => $summary['layer_scan_measured_s'],
+                    'scan_planned' => $summary['layer_scan_planned_s'],
                     'combined_value' => $summary['combined_value'],
                     'combined_state' => $summary['combined_state'],
                     'units' => $summary['units'],
@@ -368,12 +380,24 @@ final class ReviewRepository
             'dark_curve_severity' => is_numeric($metrics['dark_curve_severity_reported'] ?? null)
                 ? max(0, min(3, (int) round((float) $metrics['dark_curve_severity_reported'])))
                 : null,
+            'layer_scan_measured_s' => self::seconds($metrics['layer_scan_measured_seconds'] ?? null),
+            'layer_scan_planned_s' => self::seconds($metrics['layer_scan_planned_seconds'] ?? null),
             'combined_value' => is_numeric($combined['value'] ?? null) ? (float) $combined['value'] : null,
             'combined_state' => is_string($combined['state'] ?? null) ? $combined['state'] : null,
             'units' => $units,
             'channels' => $channels,
             'preview_sha256' => self::previewSha(is_array($manifest['media'] ?? null) ? $manifest['media'] : []),
         ];
+    }
+
+    /** A duration in seconds, or null for anything that is not a finite, non-negative number. */
+    private static function seconds(mixed $value): ?float
+    {
+        if (!is_numeric($value)) {
+            return null;
+        }
+        $seconds = (float) $value;
+        return is_finite($seconds) && $seconds >= 0 ? $seconds : null;
     }
 
     /**
@@ -435,6 +459,12 @@ final class ReviewRepository
             'dark_curve_severity' => $row['dark_curve_severity'] === null
                 ? null
                 : (int) $row['dark_curve_severity'],
+            'layer_scan_measured_s' => $row['layer_scan_measured_s'] === null
+                ? null
+                : (float) $row['layer_scan_measured_s'],
+            'layer_scan_planned_s' => $row['layer_scan_planned_s'] === null
+                ? null
+                : (float) $row['layer_scan_planned_s'],
             'combined_value' => $row['argon_combined_value'] === null
                 ? null
                 : (float) $row['argon_combined_value'],
@@ -454,6 +484,8 @@ final class ReviewRepository
             'dark_curve_skeleton_pixels' => null,
             'dark_curve_span_px' => null,
             'dark_curve_severity' => null,
+            'layer_scan_measured_s' => null,
+            'layer_scan_planned_s' => null,
             'combined_value' => null,
             'combined_state' => null,
             'units' => null,

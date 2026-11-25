@@ -35,12 +35,16 @@ import {
   formatElapsed,
   followingLabelKey,
   formatBuildEta,
+  formatScanDuration,
   gridColumns,
   highestReceived,
   layerNearestBuildFraction,
+  layerScanTime,
   layerTicks,
   normalizeBuild,
+  quantile,
   recordedChannels,
+  scanSeries,
   isWholeBuild,
   loadedColumns,
   longPauses,
@@ -159,19 +163,64 @@ describe('curveSeries', () => {
 
 describe('recordedChannels', () => {
   it('hides optional cards until their channel was actually recorded', () => {
-    assert.deepEqual(recordedChannels([layer()]), { argon: false, curve: false });
+    assert.deepEqual(recordedChannels([layer()]), { argon: false, curve: false, scan: false });
     assert.deepEqual(recordedChannels([
       layer({
         analysis: { dark_curve: { skeleton_pixels: 0, span_px: 0, severity: 0 } },
         argon_snapshot: { channels: [{ channel: 1, value: null, reading_status: 'unreadable' }] },
       }),
-    ]), { argon: true, curve: true });
+    ]), { argon: true, curve: true, scan: false });
     assert.deepEqual(recordedChannels([
       layer({ argon_snapshot: { channels: [{ channel: 1, value: 7.2, reading_status: 'ok' }] } }),
-    ]), { argon: true, curve: false });
+    ]), { argon: true, curve: false, scan: false });
     assert.deepEqual(recordedChannels([
       layer({ argon_snapshot: { channels: [], combined: { value: 7.2, state: 'complete' } } }),
-    ]), { argon: true, curve: false });
+    ]), { argon: true, curve: false, scan: false });
+  });
+});
+
+describe('scanSeries', () => {
+  const at = (index, minute, overrides = {}) => ({
+    ...layer(overrides),
+    index,
+    run_mode: overrides.run_mode ?? 'watch',
+    captured_at: new Date(Date.UTC(2026, 10, 25, 12) + minute * 60e3).toISOString(),
+  });
+
+  it('keeps measured and planned scans apart and a planned zero as a value', () => {
+    const series = scanSeries([
+      at(57, 0, { analysis: { scan: { measured_s: 520.7, planned_s: 515.3 } } }),
+      at(58, 1, { analysis: { scan: { measured_s: 5.3, planned_s: 0 } } }),
+      at(59, 10, { analysis: { scan: { measured_s: null, planned_s: -1 } } }),
+      at(60, 11),
+    ]);
+    assert.deepEqual(series.measured, [520.7, 5.3, null, null]);
+    assert.deepEqual(series.planned, [515.3, 0, null, null]);
+  });
+
+  it('measures the cycle only between consecutive layers of a live watch', () => {
+    const series = scanSeries([
+      at(1, 0), at(2, 9), at(3, 9.25),
+      at(5, 20), // layer 4 was never published: not one slow layer
+      at(6, 21, { run_mode: 'batch' }), // replay capture times are not print time
+      at(7, 22),
+    ]);
+    assert.deepEqual(series.cycle, [null, 540, 15, null, null, null]);
+  });
+
+  it('makes the time card available from the cycle alone, for builds before scan metrics', () => {
+    assert.equal(recordedChannels([at(1, 0), at(2, 9)]).scan, true);
+    assert.equal(recordedChannels([at(1, 0)]).scan, false);
+  });
+});
+
+describe('quantile', () => {
+  it('ignores gaps and caps at a real sample', () => {
+    const values = [null, ...Array.from({ length: 99 }, (_, i) => i + 1), 36000];
+    assert.equal(quantile(values, 0.98), 98);
+    assert.equal(quantile(values, 1), 36000);
+    assert.equal(quantile([null, undefined, NaN], 0.98), null);
+    assert.equal(quantile([7], 0.98), 7);
   });
 });
 
@@ -478,6 +527,32 @@ describe('longPauses', () => {
     for (let i = 1; i < pauses.length; i += 1) {
       assert.ok(pauses[i].index > pauses[i - 1].index, 'in build order');
     }
+  });
+});
+
+describe('layer scan time', () => {
+  it('formats one layer to the second below an hour', () => {
+    assert.equal(formatScanDuration(0), '0s');
+    assert.equal(formatScanDuration(10.4), '10s');
+    assert.equal(formatScanDuration(59.6), '1m');
+    assert.equal(formatScanDuration(525.6), '8m 46s');
+    assert.equal(formatScanDuration(3599.4), '59m 59s');
+    assert.equal(formatScanDuration(3900), '1h 05m');
+    for (const value of [null, undefined, -1, Number.NaN, Infinity, '12']) {
+      assert.equal(formatScanDuration(value), null);
+    }
+  });
+
+  it('shows the measurement beside the plan, and never invents either', () => {
+    assert.deepEqual(
+      layerScanTime({ layer_scan_measured_seconds: 525.6, layer_scan_planned_seconds: 512 }),
+      { key: 'scan.measured_planned', measured: '8m 46s', planned: '8m 32s' },
+    );
+    assert.deepEqual(layerScanTime({ layer_scan_measured_seconds: 10.3 }), { key: 'scan.measured', measured: '10s', planned: null });
+    assert.deepEqual(layerScanTime({ layer_scan_planned_seconds: 12 }), { key: 'scan.planned', measured: null, planned: '12s' });
+    // A bundle published before the monitor measured scan time.
+    assert.deepEqual(layerScanTime({ job_eta_remaining_seconds: 100 }), { key: 'scan.unavailable', measured: null, planned: null });
+    assert.deepEqual(layerScanTime(undefined), { key: 'scan.unavailable', measured: null, planned: null });
   });
 });
 

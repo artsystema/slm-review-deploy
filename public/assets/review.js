@@ -4,6 +4,7 @@ import {
   chartLayerPosition,
   clampWindow,
   curveSeries,
+  formatScanDuration,
   decimate,
   defectRateSeries,
   detectorFindings,
@@ -17,13 +18,16 @@ import {
   highestReceived,
   isWholeBuild,
   layerNearestBuildFraction,
+  layerScanTime,
   layerTicks,
   loadedColumns,
   longPauses,
   nextFinding,
   niceTicks,
   normalizeBuild,
+  quantile,
   recordedChannels,
+  scanSeries,
   isFlagged,
   scrollOffsetFor,
   scrubScale,
@@ -51,8 +55,10 @@ import {
 // 2026-10-14: review-core.js gained gridColumns, so its token moved again.
 // 2026-10-17: chart axis helpers and new translation keys; both tokens moved.
 // 2026-10-29: chart details and optional-channel visibility added core helpers.
-} from './review-core.js?v=20261030-2';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261030-2';
+// 2026-11-25: the layer's scan time added a core helper and translation keys;
+// the time-per-layer chart added scanSeries/quantile and more keys (-2).
+} from './review-core.js?v=20261125-2';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261125-2';
 import { createDecisionPanel } from './decision-panel.js?v=20261006';
 
 const LANGUAGE_KEY = 'slm-review-language';
@@ -545,6 +551,7 @@ function setTheme(next, persist = true) {
     renderDefectChart();
     renderArgonChart();
     renderCurveChart();
+    renderScanChart();
   }
 }
 
@@ -755,6 +762,7 @@ function series() {
     defect: defectRateSeries(state.layers, windowSize),
     area: areaSeries(state.layers),
     curve: curveSeries(state.layers),
+    scan: scanSeries(state.layers),
     argon: argonSeries(state.layers),
     eligibleCount,
     flaggedCount,
@@ -1499,6 +1507,7 @@ function render() {
   renderDefectChart();
   renderArgonChart();
   renderCurveChart();
+  renderScanChart();
   renderSelection();
 }
 
@@ -1818,8 +1827,12 @@ function renderSidebar() {
     `<div class="layer-stat${missing ? ' is-missing' : ''}${tone ? ` is-${tone}` : ''}"><span>${escaped(label)}</span>`
     + `<b>${escaped(value ?? t('unknown'))}</b>${note ? `<small>${escaped(note)}</small>` : ''}</div>`
   )).join('');
+  // How long the printer spent exposing this layer, straight after when it was
+  // captured. The metrics come with the detail, so it waits for that.
+  const scan = layerScanTime(metrics);
   const summaryValues = [
     [t('fact.captured'), new Date(layer.captured_at).toLocaleString(localeFor(language))],
+    [t('fact.scan_time'), pending(t(scan.key, scan)), waiting ? '' : t('scan.title')],
     [t('fact.status'), valueLabel(layer.analysis.status)],
   ];
   const technicalValues = [
@@ -1832,7 +1845,9 @@ function renderSidebar() {
     // the machine that sent the bundle.
     [t('fact.monitor'), pending(layer.monitor_software_version || t('unknown'))],
   ];
-  const rows = values => values.map(([key, value]) => `<dt>${escaped(key)}</dt><dd>${escaped(value ?? t('unknown'))}</dd>`).join('');
+  const rows = values => values.map(([key, value, hint]) => (
+    `<dt>${escaped(key)}</dt><dd${hint ? ` title="${escaped(hint).replace(/"/g, '&quot;')}"` : ''}>${escaped(value ?? t('unknown'))}</dd>`
+  )).join('');
   summary.innerHTML = rows(summaryValues);
   facts.innerHTML = rows(technicalValues);
   const channels = layer.argon_snapshot.channels || [];
@@ -2865,6 +2880,7 @@ function canvasContext(id) {
 // every keystroke. Keeping the drawn series on an offscreen copy means moving
 // the marker costs one blit rather than replotting a build. The plot frame is
 // kept beside it, because the marker has to land where the series were drawn.
+const CHART_IDS = ['#defect-chart', '#argon-chart', '#curve-chart', '#scan-chart'];
 const chartBases = new Map();
 const chartFrames = new Map();
 const chartTooltips = new Map();
@@ -2888,7 +2904,7 @@ function keepChartBase(id, surface, frame = null) {
 }
 
 function drawChartSelection() {
-  for (const id of ['#defect-chart', '#argon-chart', '#curve-chart']) {
+  for (const id of CHART_IDS) {
     const base = chartBases.get(id);
     const frame = chartFrames.get(id);
     const canvas = document.querySelector(id);
@@ -3155,16 +3171,63 @@ function renderCurveChart() {
   keepChartBase('#curve-chart', surface, frame);
 }
 
+/**
+ * Minutes per layer: the measured scan, the planned scan, the layer cycle.
+ *
+ * One lane, because all three are the same quantity. The axis stops at the
+ * 98th percentile of what is plotted: a recoater stop or an operator pause is
+ * one layer of hours, and an axis scaled to it would draw every ordinary layer
+ * on the floor. Such a value is clamped onto the top edge, and the tooltip
+ * gives its real figure.
+ */
+function renderScanChart() {
+  const availability = syncMetricCards();
+  if (!availability.scan) return;
+  const surface = canvasContext('#scan-chart');
+  const { context, width, height } = surface;
+  const values = series().scan;
+  const colors = {
+    measured: cssColor('--series-scan-measured'),
+    planned: cssColor('--series-scan-planned'),
+    cycle: cssColor('--series-layer-cycle'),
+  };
+  const has = points => points.some(value => value != null);
+  el('scan-legend').replaceChildren(
+    legendEntry(t('scan_chart.measured'), colors.measured, !has(values.measured)),
+    legendEntry(t('scan_chart.planned'), colors.planned, !has(values.planned)),
+    legendEntry(t('scan_chart.cycle'), colors.cycle, !has(values.cycle)),
+  );
+  const latest = [...values.measured].reverse().find(value => value != null);
+  el('scan-label').textContent = latest == null ? '--' : t('scan.measured', { measured: formatScanDuration(latest) });
+  if (!state.layers.length) { keepChartBase('#scan-chart', surface); return; }
+  const minutes = points => points.map(value => (value == null ? null : value / 60));
+  const cap = quantile([...values.measured, ...values.planned, ...values.cycle], 0.98) ?? 0;
+  const axis = niceTicks(0, cap / 60, 4, 1);
+  const decimals = tickDecimals(axis.step);
+  const frame = chartFrame(context, width, height, [
+    { axis, format: value => value.toFixed(decimals), caption: t('scan_chart.lane'), weight: 1 },
+  ]);
+  drawAxes(context, frame);
+  const [lane] = frame.lanes;
+  drawLine(context, minutes(values.cycle), frame, lane, colors.cycle);
+  drawLine(context, minutes(values.measured), frame, lane, colors.measured);
+  // Dashed and on top: the plan usually sits on the measurement, and drawn
+  // underneath it would vanish.
+  drawLine(context, minutes(values.planned), frame, lane, colors.planned, false, [4, 3]);
+  keepChartBase('#scan-chart', surface, frame);
+}
+
 function syncMetricCards() {
-  const { argon, curve } = recordedChannels(state.layers);
+  const { argon, curve, scan } = recordedChannels(state.layers);
   el('argon-chart-card').hidden = !argon;
   el('curve-chart-card').hidden = !curve;
+  el('scan-chart-card').hidden = !scan;
   const argonPanel = document.querySelector('.argon-panel');
   if (argonPanel) argonPanel.hidden = !argon;
-  el('metrics-grid').dataset.layout = argon
-    ? (curve ? 'quality-curve-argon' : 'quality-argon')
-    : (curve ? 'quality-curve' : 'quality-only');
-  return { argon, curve };
+  // Named after the cards shown, in this order; review.css places each set.
+  const shown = ['quality', curve && 'curve', argon && 'argon', scan && 'scan'].filter(Boolean);
+  el('metrics-grid').dataset.layout = shown.length === 1 ? 'quality-only' : shown.join('-');
+  return { argon, curve, scan };
 }
 
 function tooltipValue(value, formatter) {
@@ -3203,6 +3266,12 @@ function chartTooltipRows(id, position) {
         value: tooltipValue(severity, value => valueLabel(['none', 'info', 'warning', 'critical'][Math.max(0, Math.min(3, Math.round(value)))])),
         color: cssColor('--series-curve-severity'),
       },
+    );
+  } else if (id === '#scan-chart') {
+    rows.push(
+      { label: t('scan_chart.measured'), value: tooltipValue(derived.scan.measured[position], formatScanDuration), color: cssColor('--series-scan-measured') },
+      { label: t('scan_chart.planned'), value: tooltipValue(derived.scan.planned[position], formatScanDuration), color: cssColor('--series-scan-planned') },
+      { label: t('scan_chart.cycle'), value: tooltipValue(derived.scan.cycle[position], formatScanDuration), color: cssColor('--series-layer-cycle') },
     );
   }
   return {
@@ -3342,9 +3411,10 @@ function argonUnits() {
  * per point: stroking inside the loop re-rasterises the whole path every time,
  * which turned a four-thousand-layer argon chart into half a second of work.
  */
-function drawLine(context, points, frame, lane, color, stepped = false) {
+function drawLine(context, points, frame, lane, color, stepped = false, dash = []) {
   context.strokeStyle = color;
   context.lineWidth = 2;
+  context.setLineDash(dash);
   context.lineJoin = 'round';
   const samples = decimate(points, Math.max(1, Math.round(frame.plotWidth)));
   let open = false;
@@ -3363,11 +3433,12 @@ function drawLine(context, points, frame, lane, color, stepped = false) {
     previousY = y;
   }
   if (open) context.stroke();
+  context.setLineDash([]);
 }
 
 // ---------- wiring ----------
 
-for (const id of ['#defect-chart', '#argon-chart', '#curve-chart']) wireChartTooltip(id);
+for (const id of CHART_IDS) wireChartTooltip(id);
 document.addEventListener('pointerdown', event => {
   if (event.target.closest?.('.chart-card canvas')) return;
   for (const id of chartTooltips.keys()) hideChartTooltip(id);
@@ -3392,7 +3463,7 @@ window.addEventListener('hashchange', () => { applyHash().catch(error => setNoti
 new ResizeObserver(() => { renderScrubber(); renderNavigator(); }).observe(scrubber);
 
 window.addEventListener('resize', () => {
-  if (state.layers.length) { renderScrubber(); renderFilmstrip(); renderDefectChart(); renderArgonChart(); renderCurveChart(); drawChartSelection(); }
+  if (state.layers.length) { renderScrubber(); renderFilmstrip(); renderDefectChart(); renderArgonChart(); renderCurveChart(); renderScanChart(); drawChartSelection(); }
   clampPan();
   applyTransform();
 });

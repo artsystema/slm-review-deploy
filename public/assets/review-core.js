@@ -147,6 +147,45 @@ export function curveSeries(layers) {
   };
 }
 
+/**
+ * Seconds per layer for the time chart: the scan the monitor measured, the
+ * scan the job file planned, and the cycle between consecutive captures.
+ *
+ * A missing value stays null, never zero: a planned 0 is a real plan (a layer
+ * with nothing to expose), a missing plan is not. The cycle is only a print
+ * time on a live watch -- a replay's capture times are when it was replayed --
+ * and only between consecutive layer numbers, so a gap in the published
+ * layers does not read as one very slow layer.
+ */
+export function scanSeries(layers) {
+  const seconds = value => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
+  const cycle = layers.map((layer, position) => {
+    const previous = layers[position - 1];
+    if (!previous || layer.run_mode !== 'watch' || previous.run_mode !== 'watch') return null;
+    if (layer.index !== previous.index + 1) return null;
+    const gap = (Date.parse(layer.captured_at) - Date.parse(previous.captured_at)) / 1000;
+    return Number.isFinite(gap) && gap >= 0 ? gap : null;
+  });
+  return {
+    measured: layers.map(layer => seconds(layer.analysis?.scan?.measured_s)),
+    planned: layers.map(layer => seconds(layer.analysis?.scan?.planned_s)),
+    cycle,
+  };
+}
+
+/**
+ * The value at fraction `q` of the sorted non-null values, or null for none.
+ * The time chart caps its axis here so one long pause does not flatten a build.
+ */
+export function quantile(values, q) {
+  const sorted = [];
+  for (const value of values) if (typeof value === 'number' && Number.isFinite(value)) sorted.push(value);
+  if (!sorted.length) return null;
+  sorted.sort((left, right) => left - right);
+  const at = Math.min(sorted.length - 1, Math.max(0, Math.ceil(q * sorted.length) - 1));
+  return sorted[at];
+}
+
 /** Whether optional session-wide charts have at least one recorded value. */
 export function recordedChannels(layers) {
   // A channel of explicit unreadable samples was still recorded and must stay
@@ -155,11 +194,15 @@ export function recordedChannels(layers) {
     || (typeof layer.argon_snapshot?.combined?.value === 'number'
       && Number.isFinite(layer.argon_snapshot.combined.value)));
   const curve = curveSeries(layers);
+  const scan = scanSeries(layers);
   return {
     argon,
     curve: curve.length.some(value => value != null)
       || curve.span.some(value => value != null)
       || curve.severity.some(value => value != null),
+    scan: scan.measured.some(value => value != null)
+      || scan.planned.some(value => value != null)
+      || scan.cycle.some(value => value != null),
   };
 }
 
@@ -763,6 +806,34 @@ export function formatBuildEta(seconds) {
   const days = Math.floor(hours / 24);
   const restHours = hours % 24;
   return restHours ? `${days}d ${restHours}h` : `${days}d`;
+}
+
+/** "11s", "8m 45s", "1h 05m": one layer's scan, to the second below an hour. */
+export function formatScanDuration(seconds) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return null;
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole}s`;
+  const minutes = Math.floor(whole / 60);
+  if (minutes < 60) {
+    const rest = whole % 60;
+    return rest ? `${minutes}m ${String(rest).padStart(2, '0')}s` : `${minutes}m`;
+  }
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
+}
+
+/**
+ * The selected layer's scan time as the monitor published it: measured on a
+ * live FTP watch, planned by the job descriptor, either, both, or neither.
+ * Bundles that predate the metrics carry neither, which is "not recorded",
+ * never zero.
+ */
+export function layerScanTime(metrics) {
+  const measured = formatScanDuration(metrics?.layer_scan_measured_seconds);
+  const planned = formatScanDuration(metrics?.layer_scan_planned_seconds);
+  if (measured && planned) return { key: 'scan.measured_planned', measured, planned };
+  if (measured) return { key: 'scan.measured', measured, planned: null };
+  if (planned) return { key: 'scan.planned', measured: null, planned };
+  return { key: 'scan.unavailable', measured: null, planned: null };
 }
 
 /** A live estimate belongs only to the newest received layer and expires on silence. */

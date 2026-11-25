@@ -36,6 +36,11 @@ const layers = Array.from({ length: 600 }, (_, position) => {
       confidence: flagged ? 0.82 : 0,
       deficit_area_frac: flagged ? 0.004 + (position % 5) * 0.001 : 0.0002 + (position % 7) * 0.00004,
       renewal_unrenewed_frac: renewal ? (flagged ? 0.006 : 0.0001) : null,
+      // Alternating like job 241126's first layers: an exposed layer, then one
+      // with nothing to expose; unmeasured before renewal reported.
+      scan: renewal
+        ? { measured_s: index % 2 ? 525.6 : 26.4, planned_s: index % 2 ? 512 : 0 }
+        : { measured_s: null, planned_s: null },
       dark_curve: {
         skeleton_pixels: flagged ? 180 + (position % 20) : 0,
         span_px: flagged ? 150 + (position % 12) : 0,
@@ -57,6 +62,8 @@ const layers = Array.from({ length: 600 }, (_, position) => {
         broad_dark_episode_held: flagged ? 1 : 0,
         broad_dark_current_severity_reported: flagged ? 2 : 0,
         broad_dark_state: 1,
+        layer_scan_measured_seconds: 525.6,
+        layer_scan_planned_seconds: 512,
       } : {},
     },
     argon_snapshot: {
@@ -94,7 +101,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       return;
     }
     if (url.pathname === '/api/v1/layers/index') {
-      json(response, { layers: suppliedLayers.map(({ media, run, monitor_software_version, ...rest }) => ({ ...rest, analysis: { status: rest.analysis.status, severity: rest.analysis.severity, deficit_area_frac: rest.analysis.deficit_area_frac, renewal_unrenewed_frac: rest.analysis.renewal_unrenewed_frac, dark_curve: rest.analysis.dark_curve } })), truncated: false, latest_id: suppliedLayers.length, session: null, build: null });
+      json(response, { layers: suppliedLayers.map(({ media, run, monitor_software_version, ...rest }) => ({ ...rest, analysis: { status: rest.analysis.status, severity: rest.analysis.severity, deficit_area_frac: rest.analysis.deficit_area_frac, renewal_unrenewed_frac: rest.analysis.renewal_unrenewed_frac, dark_curve: rest.analysis.dark_curve, scan: rest.analysis.scan } })), truncated: false, latest_id: suppliedLayers.length, session: null, build: null });
       return;
     }
     if (url.pathname === '/api/v1/layers') {
@@ -135,7 +142,10 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       await page.locator('#delete-session-open').click();
       assert.match(await page.locator('#delete-session-description').textContent(), /Fixture build/);
       await page.locator('#delete-session-cancel').click();
-      assert.deepEqual(await page.locator('#layer-summary dt').allTextContents(), ['Captured', 'Status']);
+      assert.deepEqual(await page.locator('#layer-summary dt').allTextContents(), ['Captured', 'Scan time', 'Status']);
+      const scanTime = page.locator('#layer-summary dd').nth(1);
+      assert.equal(await scanTime.textContent(), '≈ 8m 46s (plan 8m 32s)');
+      assert.match(await scanTime.getAttribute('title'), /after-recoat photo/);
       const reasonBorders = await page.locator('#analysis-reason').evaluate(node => {
         const style = getComputedStyle(node);
         return [style.borderLeftWidth, style.borderTopWidth];
@@ -148,10 +158,18 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.equal(await page.locator('.metrics-grid > .curve-chart-card').count(), 1, 'curve chart has its own card');
       assert.equal(await page.locator('#curve-chart-card').isVisible(), true);
       assert.equal(await page.locator('#argon-chart-card').isVisible(), true);
+      assert.equal(await page.locator('#scan-chart-card').isVisible(), true);
+      assert.equal(await page.locator('#metrics-grid').getAttribute('data-layout'), 'quality-curve-argon-scan');
+      assert.deepEqual(await page.locator('#scan-legend span').allTextContents(), ['Measured scan', 'Planned scan', 'Layer cycle']);
+      assert.equal(await page.locator('#scan-label').textContent(), '≈ 26s', 'the label is the newest measured scan');
       const defect = await page.locator('#defect-chart').boundingBox();
       const argon = await page.locator('#argon-chart').boundingBox();
       const curve = await page.locator('#curve-chart').boundingBox();
+      const scan = await page.locator('#scan-chart').boundingBox();
       if (width > 760) {
+        assert.ok(Math.abs(curve.y - scan.y) < 1, 'curve and time charts share the second desktop row');
+        assert.ok(Math.abs(scan.x - argon.x) < 1, 'the time chart sits under argon');
+        assert.ok(Math.abs(scan.height - curve.height) < 1, 'curve and time canvases are the same height');
         assert.ok(Math.abs(defect.y - argon.y) < 1, `chart canvases start level: ${defect.y} vs ${argon.y}`);
         assert.ok(Math.abs(defect.height - argon.height) < 1, 'chart canvases are the same height');
         assert.ok(Math.abs(defect.x - curve.x) < 1, 'rolling and curve cards form the first desktop column');
@@ -159,7 +177,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
         assert.ok(argon.x > defect.x + defect.width, 'argon occupies the second desktop column');
       }
       // Something was drawn in the gutter (tick labels) and along the bottom (layer numbers).
-      const inked = await page.evaluate(() => ['#defect-chart', '#argon-chart', '#curve-chart'].map(id => {
+      const inked = await page.evaluate(() => ['#defect-chart', '#argon-chart', '#curve-chart', '#scan-chart'].map(id => {
         const canvas = document.querySelector(id);
         const ratio = window.devicePixelRatio || 1;
         const context = canvas.getContext('2d');
@@ -168,7 +186,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
         const any = data => data.some((value, index) => index % 4 === 3 && value > 0);
         return [any(gutter), any(floor)];
       }));
-      assert.deepEqual(inked, [[true, true], [true, true], [true, true]], 'all charts carry axis labels');
+      assert.deepEqual(inked, [[true, true], [true, true], [true, true], [true, true]], 'all charts carry axis labels');
       await page.mouse.move(defect.x + defect.width * 0.55, defect.y + defect.height * 0.45);
       await page.locator('#defect-chart-tooltip:not([hidden])').waitFor();
       assert.match(await page.locator('#defect-chart-tooltip').textContent(), /Layer \d+.*Defect rate.*Deficit area.*Unrenewed/s);
@@ -178,6 +196,14 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       await page.mouse.move(curve.x + curve.width * 0.55, curve.y + curve.height * 0.45);
       await page.locator('#curve-chart-tooltip:not([hidden])').waitFor();
       assert.match(await page.locator('#curve-chart-tooltip').textContent(), /Layer \d+.*Observed length.*Span.*Rule severity/s);
+      await page.mouse.move(scan.x + scan.width - 2, scan.y + scan.height * 0.45);
+      await page.locator('#scan-chart-tooltip', { hasText: 'Layer 2354' }).waitFor();
+      assert.match(await page.locator('#scan-chart-tooltip').textContent(), /Measured scan.*26s.*Planned scan.*0s.*Layer cycle.*1m/s, 'a planned zero reads as 0s, not as missing');
+      await page.mouse.move(scan.x + 1, scan.y + scan.height * 0.45);
+      await page.locator('#scan-chart-tooltip', { hasText: 'Layer 1755' }).waitFor();
+      assert.match(await page.locator('#scan-chart-tooltip').textContent(), /Measured scan.*not reported.*Layer cycle.*not reported/s, 'the first layer has no cycle and no scan');
+      await page.mouse.move(curve.x + curve.width * 0.55, curve.y + curve.height * 0.45);
+      await page.locator('#curve-chart-tooltip:not([hidden])').waitFor();
       await page.evaluate(() => window.dispatchEvent(new Event('resize')));
       await page.locator('#curve-chart-tooltip:not([hidden])').waitFor();
       assert.match(await page.locator('#curve-chart-tooltip').textContent(), /Observed length.*Rule severity/s, 'tooltip survives a live redraw');
@@ -213,7 +239,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
 
     suppliedLayers = layers.map(layer => ({
       ...layer,
-      analysis: { ...layer.analysis, dark_curve: null },
+      analysis: { ...layer.analysis, dark_curve: null, scan: null },
       argon_snapshot: { channels: [], combined: {} },
     }));
     const oldPage = await browser.newPage({ viewport: { width: 1200, height: 1100 } });
@@ -222,7 +248,10 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     assert.equal(await oldPage.locator('#argon-chart-card').isVisible(), false);
     assert.equal(await oldPage.locator('#curve-chart-card').isVisible(), false);
     assert.equal(await oldPage.locator('.argon-panel').isVisible(), false);
-    assert.equal(await oldPage.locator('#metrics-grid').getAttribute('data-layout'), 'quality-only');
+    // Capture times still give a layer cycle on an older live build, so the
+    // time card stays, with both scan series marked as not reported.
+    assert.equal(await oldPage.locator('#metrics-grid').getAttribute('data-layout'), 'quality-scan');
+    assert.deepEqual(await oldPage.locator('#scan-legend span.is-missing').allTextContents(), ['Measured scan', 'Planned scan']);
     assert.equal(await oldPage.locator('#layer-stats .layer-stat').count(), 4);
     await oldPage.close();
   } finally {

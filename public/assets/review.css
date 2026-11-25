@@ -22,6 +22,10 @@
   --series-curve-length: #e0523a;
   --series-curve-span: #e0a63a;
   --series-curve-severity: #4fc3c8;
+  /* Time-per-layer series: planned is also dashed, cycle is the neutral one. */
+  --series-scan-measured: #5fb87a;
+  --series-scan-planned: #b57af2;
+  --series-layer-cycle: #8d96a3;
   --viewer: #101319;
   --topbar: rgb(29 33 41 / 94%);
   --stage: #0b0e13;
@@ -64,6 +68,9 @@
   --series-curve-length: #bd3828;
   --series-curve-span: #9a6500;
   --series-curve-severity: #167a80;
+  --series-scan-measured: #2e7d4a;
+  --series-scan-planned: #8152b1;
+  --series-layer-cycle: #6b7480;
   --viewer: #e3e8ef;
   --topbar: rgb(255 255 255 / 94%);
   --stage: #171b21;
@@ -1200,9 +1207,14 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 .quality-chart-card { grid-area: quality; }
 .curve-chart-card { grid-area: curve; }
 .argon-chart-card { grid-area: argon; }
+.scan-chart-card { grid-area: scan; }
 .metrics-grid[data-layout="quality-curve"] { grid-template-areas: "quality quality" "curve curve"; }
 .metrics-grid[data-layout="quality-argon"] { grid-template-areas: "quality argon"; }
 .metrics-grid[data-layout="quality-only"] { grid-template-areas: "quality quality"; }
+.metrics-grid[data-layout="quality-curve-argon-scan"] { grid-template-areas: "quality argon" "curve scan"; }
+.metrics-grid[data-layout="quality-curve-scan"] { grid-template-areas: "quality quality" "curve scan"; }
+.metrics-grid[data-layout="quality-argon-scan"] { grid-template-areas: "quality argon" "scan scan"; }
+.metrics-grid[data-layout="quality-scan"] { grid-template-areas: "quality scan"; }
 .session-maintenance {
   display: flex;
   align-items: center;
@@ -1427,6 +1439,10 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
   .metrics-grid[data-layout="quality-curve"] { grid-template-areas: "quality" "curve"; }
   .metrics-grid[data-layout="quality-argon"] { grid-template-areas: "quality" "argon"; }
   .metrics-grid[data-layout="quality-only"] { grid-template-areas: "quality"; }
+  .metrics-grid[data-layout="quality-curve-argon-scan"] { grid-template-areas: "quality" "curve" "argon" "scan"; }
+  .metrics-grid[data-layout="quality-curve-scan"] { grid-template-areas: "quality" "curve" "scan"; }
+  .metrics-grid[data-layout="quality-argon-scan"] { grid-template-areas: "quality" "argon" "scan"; }
+  .metrics-grid[data-layout="quality-scan"] { grid-template-areas: "quality" "scan"; }
   .selected-grid { grid-template-areas: "chamber" "viewer" "details"; grid-template-rows: auto; }
   .chamber-media { max-height: 56vh; }
   .chamber-live.is-lightbox { inset: 2vh 2vw; width: 96vw; height: 96vh; }
