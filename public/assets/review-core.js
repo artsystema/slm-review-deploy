@@ -32,7 +32,7 @@ export function severityToken(value) {
 
 /** Only recorded channel verdicts; never infer a detector from the headline. */
 export function detectorFindings(metrics = {}) {
-  return ['texture', 'renewal', 'bottom_edge', 'surface_structure', 'dark_curve', 'broad_dark']
+  return ['texture', 'renewal', 'bottom_edge', 'surface_structure', 'dark_curve', 'broad_dark', 'powder_front']
     .flatMap(channel => {
       const rank = metrics?.[`${channel}_severity_reported`];
       if (rank !== 2 && rank !== 3) return [];

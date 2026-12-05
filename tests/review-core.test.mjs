@@ -929,6 +929,11 @@ describe('detectorFindings', () => {
     assert.deepEqual(detectorFindings(), []);
     assert.deepEqual(detectorFindings({ broad_dark_state: -1, dark_curve_severity_reported: NaN }), []);
   });
+  it('keeps the independent powder-front warning visible', () => {
+    assert.deepEqual(detectorFindings({ powder_front_severity_reported: 2 }), [
+      { channel: 'powder_front', severity: 'warning' },
+    ]);
+  });
 });
 
 describe('areaSeries', () => {
