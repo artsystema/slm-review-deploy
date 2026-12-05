@@ -1823,6 +1823,34 @@ function renderSidebar() {
     ].filter(Boolean).join(' / ');
     statValues.push({ label: t('fact.dark_curve'), value: valueLabel(severity), note: measurements || null, missing: false, tone: severityTone(curve.severity) });
   }
+  const frontState = metrics.powder_front_state_code;
+  if (typeof frontState === 'number' && Number.isFinite(frontState)) {
+    const frontKeys = {
+      '-1': 'powder_front.unavailable',
+      '0': 'powder_front.enrolling',
+      '1': 'powder_front.stable',
+      '2': 'powder_front.erosion',
+      '3': 'powder_front.increase',
+      '4': 'powder_front.mixed',
+    };
+    const drift = metrics.powder_front_median_drift_px;
+    const agreement = metrics.powder_front_moving_segment_frac;
+    const note = typeof drift === 'number' && Number.isFinite(drift)
+      ? t('powder_front.drift_value', {
+        value: `${drift >= 0 ? '+' : ''}${drift.toFixed(1)}`,
+        agreement: typeof agreement === 'number' && Number.isFinite(agreement)
+          ? `${Math.round(agreement * 100)}%`
+          : t('unknown'),
+      })
+      : t('powder_front.visible_boundary');
+    statValues.push({
+      label: t('fact.powder_front'),
+      value: t(frontKeys[String(Math.round(frontState))] || 'unknown'),
+      note,
+      missing: frontState < 0,
+      tone: frontState === 2 || frontState === 3 ? 'warning' : '',
+    });
+  }
   stats.style.setProperty('--stat-count', String(statValues.length));
   stats.innerHTML = statValues.map(({ label, value, note, missing, tone }) => (
     `<div class="layer-stat${missing ? ' is-missing' : ''}${tone ? ` is-${tone}` : ''}"><span>${escaped(label)}</span>`

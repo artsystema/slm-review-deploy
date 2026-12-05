@@ -62,6 +62,12 @@ const layers = Array.from({ length: 600 }, (_, position) => {
         broad_dark_episode_held: flagged ? 1 : 0,
         broad_dark_current_severity_reported: flagged ? 2 : 0,
         broad_dark_state: 1,
+        ...(flagged ? {
+          powder_front_state_code: 3,
+          powder_front_severity_reported: 2,
+          powder_front_median_drift_px: 5.4,
+          powder_front_moving_segment_frac: 0.83,
+        } : {}),
         layer_scan_measured_seconds: 525.6,
         layer_scan_planned_seconds: 512,
       } : {},
@@ -232,9 +238,13 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     await flaggedPage.locator('#analysis-reason', { hasText: /Bottom edge: warning/i }).waitFor();
     assert.match(await flaggedPage.locator('#analysis-reason').textContent(), /Broad dark region: critical/i);
     assert.match(await flaggedPage.locator('#analysis-reason').textContent(), /held episode; current evidence: Warning/i);
+    assert.match(await flaggedPage.locator('#analysis-reason').textContent(), /Right powder front: Warning/i);
+    assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(5).locator('b').textContent(), 'Front increase (warning)');
+    assert.match(await flaggedPage.locator('#layer-stats .layer-stat').nth(5).locator('small').textContent(), /\+5.4 px over 3 layers \/ 83% agree/);
     assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(0).getAttribute('class'), 'layer-stat is-warning');
     assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(1).getAttribute('class'), 'layer-stat is-critical');
     assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(4).getAttribute('class'), 'layer-stat is-warning');
+    assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(5).getAttribute('class'), 'layer-stat is-warning');
     await flaggedPage.close();
 
     suppliedLayers = layers.map(layer => ({
