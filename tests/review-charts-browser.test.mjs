@@ -89,13 +89,15 @@ const layers = Array.from({ length: 600 }, (_, position) => {
 // The printer log's per-layer summaries for the same layers, as the monitor
 // relays them: a spike of oxygen inside layer 2000, no humidity reported at
 // all, and a stretch (1800-1809) the log never covered.
+// Six more (2355-2360) are in the log but not yet among the camera layers: the
+// analysis behind the printer on short layers.
 function chamberRows(lastRowAt = index => new Date(Date.UTC(2026, 9, 16, 8) + (index - 1755) * 60e3 + 59e3).toISOString()) {
-  return layers
-    .filter(layer => layer.index < 1800 || layer.index > 1809)
-    .map(({ index }) => ({
+  return [...layers.map(layer => layer.index), 2355, 2356, 2357, 2358, 2359, 2360]
+    .filter(index => index < 1800 || index > 1809)
+    .map(index => ({
       layer_index: index,
       log_name: '241126_1796547832',
-      complete: index < 2354,
+      complete: index < 2360,
       row_count: 30,
       first_row_at: new Date(Date.parse(lastRowAt(index)) - 58e3).toISOString(),
       last_row_at: lastRowAt(index),
@@ -243,7 +245,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.deepEqual(await page.locator('#chamber-log-legend span').allTextContents(),
         ['Oxygen', 'Chamber pressure', 'Chamber temperature', 'Build plate temperature', 'Humidity', 'Env. flow']);
       assert.deepEqual(await page.locator('#chamber-log-legend span.is-missing').allTextContents(), ['Humidity']);
-      assert.equal(await page.locator('#chamber-log-label').textContent(), 'L2354 · O₂ 0.08% · 39.10 °C');
+      assert.equal(await page.locator('#chamber-log-label').textContent(), 'L2360 · O₂ 0.08% · 39.10 °C', 'the newest log layer, ahead of the camera');
       assert.match(await page.locator('#chamber-log-age').textContent(), /^Last log reading .*2026.*\.$/, 'an ended build is dated, not aged');
       assert.equal(await page.locator('#chamber-log-age').getAttribute('data-state'), 'fresh');
       assert.deepEqual(chamberQueries[0], { monitor_instance_id: monitor, session_id: '4' });
@@ -314,6 +316,13 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.match(tip, /Oxygen0\.20 % \(0\.07 – 0\.90\)/);
       assert.match(tip, /Humiditynot reported/);
       assert.match(tip, /Chamber temperature39\.10 °C \(39\.00 – 39\.20\)/);
+      // The log-only stretch at the right: the printer's newest layers before
+      // the camera analysis reaches them.
+      await page.mouse.move(logBox.x + logBox.width - 1, logBox.y + logBox.height * 0.5);
+      await page.locator('#chamber-log-chart-tooltip', { hasText: 'Layer 2360' }).waitFor();
+      assert.match(await page.locator('#chamber-log-chart-tooltip').textContent(), /printer log only.*Oxygen0\.08 %/s);
+      // The other charts still end at the newest camera layer.
+      await page.mouse.move(1, 1);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal page scroll');
       if (process.env.REVIEW_SCREENSHOTS) {
         await page.screenshot({ path: join(process.env.REVIEW_SCREENSHOTS, `review-charts-${width}.png`), fullPage: true });

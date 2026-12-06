@@ -3002,7 +3002,7 @@ function keepChartBase(id, surface, frame = null) {
   if (!frame) {
     hideChartTooltip(id);
   } else if (held && !held.tooltip.hidden && held.layerId != null) {
-    const position = state.layers.findIndex(layer => layer.id === held.layerId);
+    const position = framePosition(frame, held.layerId);
     if (position < 0) hideChartTooltip(id);
     else showChartTooltip(id, surface.canvas.getBoundingClientRect().left + xAt(frame, position));
   }
@@ -3072,8 +3072,22 @@ function laneY(lane, value) {
   return lane.top + (1 - clamp((value - lane.axis.min) / span, 0, 1)) * lane.height;
 }
 
+/**
+ * Where a held tooltip's layer now sits on a chart: a camera layer by id, or a
+ * log-only layer of the chamber chart (`log:<index>`) by its printer layer.
+ */
+function framePosition(frame, key) {
+  if (typeof key === 'string' && key.startsWith('log:')) {
+    return frame.indices ? frame.indices.indexOf(Number(key.slice(4)), state.layers.length) : -1;
+  }
+  return state.layers.findIndex(layer => layer.id === key);
+}
+
+// Every chart plots the camera layers, except that the chamber chart may run
+// on past them (see chamberLogAxis); its frame then carries its own count and
+// layer numbers, and everything positioning on a frame reads them from there.
 function xAt(frame, position) {
-  const count = state.layers.length;
+  const count = frame.count ?? state.layers.length;
   return count < 2 ? frame.left + frame.plotWidth / 2 : frame.left + position * frame.plotWidth / (count - 1);
 }
 
@@ -3107,7 +3121,7 @@ function drawAxes(context, frame) {
   context.textAlign = 'right';
   context.fillText(title, frame.right, labelY);
   context.textAlign = 'center';
-  const ticks = layerTicks(state.layers.map(layer => layer.index), frame.plotWidth, 48);
+  const ticks = layerTicks(frame.indices ?? state.layers.map(layer => layer.index), frame.plotWidth, 48);
   for (const { position, label } of ticks) {
     const x = Math.round(xAt(frame, position)) + 0.5;
     const text = String(label);
@@ -3331,8 +3345,10 @@ function renderScanChart() {
 // and how many readings that was. It is a second source beside the camera
 // layers, so it is fetched on its own and keyed by printer layer number; the
 // chart draws it on the camera layers' axis so the selection and the tooltip
-// line up with every other chart. A log layer no camera layer exists for yet
-// waits until one does.
+// line up with every other chart. The camera analysis falls behind while the
+// printer runs short layers -- by fifty layers, twenty minutes, on job 241126 --
+// and the log does not wait for it: log layers past the newest camera layer
+// run on at the right as a marked, log-only stretch.
 
 const CHAMBER_LOG_POLL_MS = 60000;
 // The log reaches the relay up to a minute behind the printer and the relay is
@@ -3398,12 +3414,75 @@ async function loadChamberLog(reset = false) {
   renderChamberLogChart();
 }
 
-/** Per camera-layer position, one channel's statistics, or null where the log has none. */
-function chamberLogSeries(key) {
-  return state.layers.map(layer => {
-    const stats = chamberLog.rows.get(layer.index)?.channels?.[key];
+/**
+ * The chamber chart's positions: every camera layer, then each log layer past
+ * the newest of them, in printer-layer order. `layer` is null on the log-only
+ * stretch. With no camera layers at all, the chart is the log alone.
+ */
+function chamberLogAxis() {
+  const axis = state.layers.map(layer => ({ index: layer.index, layer }));
+  let newest = -Infinity;
+  for (const layer of state.layers) newest = Math.max(newest, layer.index);
+  const ahead = [...chamberLog.rows.keys()].filter(index => index > newest).sort((a, b) => a - b);
+  for (const index of ahead) axis.push({ index, layer: null });
+  return axis;
+}
+
+/** Per chart position, one channel's statistics, or null where the log has none. */
+function chamberLogSeries(key, axis) {
+  return axis.map(({ index }) => {
+    const stats = chamberLog.rows.get(index)?.channels?.[key];
     return stats && Number.isFinite(stats.mean) ? stats : null;
   });
+}
+
+function chamberLogTooltip(position) {
+  const entry = chamberLogAxis()[position];
+  if (!entry) return null;
+  const row = chamberLog.rows.get(entry.index);
+  const rows = CHAMBER_LOG_CHANNELS.map(channel => {
+    const stats = row?.channels?.[channel.key];
+    return {
+      label: t(channel.label),
+      value: chamberLogValue(stats && Number.isFinite(stats.mean) ? stats : null, channel.unit),
+      color: cssColor(channel.color),
+    };
+  });
+  return {
+    title: t('chart.tooltip_layer', { layer: entry.layer?.label ?? entry.index }),
+    meta: entry.layer
+      ? t('chart.tooltip_state', {
+        status: valueLabel(entry.layer.analysis?.status),
+        severity: valueLabel(entry.layer.analysis?.severity),
+      })
+      : t('chamber_log.log_only'),
+    rows,
+  };
+}
+
+/** Shade the log-only stretch and mark where the camera layers end. */
+function drawLogOnlyStretch(context, frame, cameraCount) {
+  const total = frame.count;
+  if (!cameraCount || total <= cameraCount) return;
+  const top = frame.lanes[0]?.top ?? 0;
+  const edge = (xAt(frame, cameraCount - 1) + xAt(frame, cameraCount)) / 2;
+  context.fillStyle = cssColor('--canvas-grid');
+  context.globalAlpha = .35;
+  context.fillRect(edge, top, frame.right - edge, frame.bottom - top);
+  context.globalAlpha = 1;
+  context.strokeStyle = cssColor('--text-dim');
+  context.lineWidth = 1;
+  context.setLineDash([3, 3]);
+  context.beginPath();
+  context.moveTo(Math.round(edge) + 0.5, top);
+  context.lineTo(Math.round(edge) + 0.5, frame.bottom);
+  context.stroke();
+  context.setLineDash([]);
+  context.font = AXIS_FONT;
+  context.fillStyle = cssColor('--text-dim');
+  context.textAlign = 'right';
+  context.textBaseline = 'bottom';
+  context.fillText(t('chamber_log.ahead', { count: total - cameraCount }), frame.right, top - 3);
 }
 
 /** The log row the relay has seen last, as an instant, or null. */
@@ -3523,9 +3602,10 @@ function renderChamberLogChart() {
       temperature: temperature ? numeric(temperature.mean) : t('unknown'),
     })
     : '--';
+  const axis = chamberLogAxis();
   const channels = CHAMBER_LOG_CHANNELS.map(channel => ({
     ...channel,
-    stats: chamberLogSeries(channel.key),
+    stats: chamberLogSeries(channel.key, axis),
     paint: cssColor(channel.color),
   }));
   el('chamber-log-legend').replaceChildren(...channels.map(channel => legendEntry(
@@ -3533,7 +3613,7 @@ function renderChamberLogChart() {
   )));
   const surface = canvasContext('#chamber-log-chart');
   const { context, width, height } = surface;
-  if (!state.layers.length || !channels.some(channel => channel.stats.some(Boolean))) {
+  if (!axis.length || !channels.some(channel => channel.stats.some(Boolean))) {
     keepChartBase('#chamber-log-chart', surface);
     return;
   }
@@ -3557,7 +3637,10 @@ function renderChamberLogChart() {
     return { id: lane.id, axis, format: value => value.toFixed(decimals), caption: t(lane.caption), weight: 1 };
   });
   const frame = chartFrame(context, width, height, lanes);
+  frame.count = axis.length;
+  frame.indices = axis.map(entry => entry.index);
   drawAxes(context, frame);
+  drawLogOnlyStretch(context, frame, state.layers.length);
   for (const channel of channels) {
     const lane = frame.lanes.find(candidate => candidate.id === channel.lane);
     if (!lane) continue;
@@ -3587,6 +3670,7 @@ function tooltipValue(value, formatter) {
 }
 
 function chartTooltipRows(id, position) {
+  if (id === '#chamber-log-chart') return chamberLogTooltip(position);
   const layer = state.layers[position];
   if (!layer) return null;
   const derived = series();
@@ -3622,16 +3706,6 @@ function chartTooltipRows(id, position) {
       { label: t('scan_chart.planned'), value: tooltipValue(derived.scan.planned[position], formatScanDuration), color: cssColor('--series-scan-planned') },
       { label: t('scan_chart.cycle'), value: tooltipValue(derived.scan.cycle[position], formatScanDuration), color: cssColor('--series-layer-cycle') },
     );
-  } else if (id === '#chamber-log-chart') {
-    const row = chamberLog.rows.get(layer.index);
-    for (const channel of CHAMBER_LOG_CHANNELS) {
-      const stats = row?.channels?.[channel.key];
-      rows.push({
-        label: t(channel.label),
-        value: chamberLogValue(stats && Number.isFinite(stats.mean) ? stats : null, channel.unit),
-        color: cssColor(channel.color),
-      });
-    }
   }
   return {
     title: t('chart.tooltip_layer', { layer: layer.label ?? layer.index }),
@@ -3674,15 +3748,16 @@ function hideChartTooltip(id) {
 function showChartTooltip(id, clientX) {
   const canvas = document.querySelector(id);
   const frame = chartFrames.get(id);
-  if (!canvas || !frame || !state.layers.length) { hideChartTooltip(id); return; }
+  const count = frame?.count ?? state.layers.length;
+  if (!canvas || !frame || !count) { hideChartTooltip(id); return; }
   const canvasBounds = canvas.getBoundingClientRect();
   const localX = clientX - canvasBounds.left;
-  const position = chartLayerPosition(localX, frame.left, frame.plotWidth, state.layers.length);
+  const position = chartLayerPosition(localX, frame.left, frame.plotWidth, count);
   const content = chartTooltipRows(id, position);
   if (!content) { hideChartTooltip(id); return; }
   const held = chartTooltipElements(id, canvas);
   held.position = position;
-  held.layerId = state.layers[position].id;
+  held.layerId = state.layers[position]?.id ?? `log:${frame.indices?.[position]}`;
   const title = document.createElement('strong');
   title.textContent = content.title;
   const meta = document.createElement('small');
@@ -3827,7 +3902,9 @@ window.addEventListener('hashchange', () => { applyHash().catch(error => setNoti
 new ResizeObserver(() => { renderScrubber(); renderNavigator(); }).observe(scrubber);
 
 window.addEventListener('resize', () => {
-  if (state.layers.length) { renderScrubber(); renderFilmstrip(); renderDefectChart(); renderArgonChart(); renderCurveChart(); renderScanChart(); renderChamberLogChart(); drawChartSelection(); }
+  if (state.layers.length) { renderScrubber(); renderFilmstrip(); renderDefectChart(); renderArgonChart(); renderCurveChart(); renderScanChart(); }
+  renderChamberLogChart();
+  drawChartSelection();
   clampPan();
   applyTransform();
 });
