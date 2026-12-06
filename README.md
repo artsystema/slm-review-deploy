@@ -15,8 +15,9 @@ wide desktops (1480 px and up) and 250–290 px below that. The chamber card end
 under its 4:3 picture and the selected-layer card fills the column down to the
 viewer's bottom edge. On narrow screens all cards stack. The card is built like the viewer: a status pill
 (connecting, live, starting, idle, paused, offline, stale), the picture with
-no player controls, and a one-line caption with the reported resolution, frame
-rate and time of the last uploaded segment. The relay player posts
+no player controls. The reported resolution, frame rate and time of the last
+uploaded segment sit in the card's heading beside the CAMERA kicker, and are
+blank while there is no picture. The relay player posts
 `slm-chamber-video` messages (state, size, FPS, segment time) to the page,
 which checks their origin against `chamber_stream_url` and shows the state in
 the reviewer's language; three missed 5-second reports turn the pill to
@@ -88,7 +89,8 @@ paths are examples only; substitute the cPanel account's actual home path.
    then `migrations/008_layer_reviews.sql`, then
    `migrations/009_layer_summary_renewal.sql`, then
    `migrations/010_layer_summary_dark_curve.sql`, then
-   `migrations/011_layer_summary_scan_time.sql`,
+   `migrations/011_layer_summary_scan_time.sql`, then
+   `migrations/012_chamber_layers.sql`,
    with phpMyAdmin into the new database.
    Later migrations are required when upgrading an existing install:
    002 adds the index behind the build-ordered timeline, 003 records which
@@ -177,7 +179,7 @@ facts visible while processor, rules, profile, and monitor-build provenance is
 available under the collapsed **Technical details** section.
 
 Dark-curve observed length, span, and versioned rule severity have their own
-card below Rolling Quality. Argon occupies the second desktop column; the open
+card below Defect area. Argon occupies the second desktop column; the open
 lower-right cell is reserved without drawing an empty placeholder. A Curve or
 Argon card is hidden when that session never recorded the corresponding data.
 The selected-layer facts repeat curve measurements so the chart cursor and
@@ -229,6 +231,17 @@ over any older `active` value inside an immutable layer bundle, including a
 bundle uploaded after the stop. A viewer already open learns the change on its
 next poll; its follow control reads **Latest** for an ended print. It can still
 follow late evidence uploads without claiming that the printer is live.
+
+A live poll refused with HTTP 401 or 403 and no JSON body was refused by the
+site in front of PHP (Directory Privacy or the host's firewall), not by this
+application, and retrying the same background request cannot clear it. The
+viewer then fetches the page itself: a 200 or 401 means a navigation will work
+or re-ask for the password, so it reloads once, keeping session and view in
+the URL hash. It does not reload while a dialog is open, a field has focus, or
+a typed review token, note or decision would be lost, nor more than once in
+five minutes, nor when the page itself is refused. In those cases the notice
+says the view has stopped updating and asks for a reload; it clears by itself
+if a later poll succeeds.
 
 The reviewer can show an old `active` label until the sync agent runs and the
 end update succeeds. `review-sync --status` reports blocked end updates; after
@@ -303,8 +316,10 @@ The migration adds a table only and does not backfill or modify publications.
    values, not sent by the monitor. Confirm each frame carries the burned
    `<print name> | <capture time>` strip along its top. Then check the viewer
    behaviours the operator depends on:
-   - Work the transport under the timeline: play backwards, step back, step
-     forward, play forward. Playing walks a layer at a time showing each one's
+   - Work the transport centred under the timeline. From the middle outwards:
+     play backwards and play forwards, then step one layer, then jump to the
+     previous or next flagged layer. Hovering a control names it and its key
+     (arrows step, `N` / `Shift+N` jump between flagged layers). Playing walks a layer at a time showing each one's
      preview; pressing it again, stepping, or dragging stops it and loads the
      evidence for the layer it stopped on. Each control is disabled when there
      is no build left in its direction, and playing stops following the live end
@@ -320,7 +335,7 @@ The migration adds a table only and does not backfill or modify publications.
      finer than a rung asks for is left alone, so a short one never crawls.
    - Press and drag along the timeline directly under the image; frames follow
      the finger and the bubble names the layer being passed. While dragging,
-     the frame is captioned as a scrub preview and the evidence for the layer
+     the pill on the frame says *preview* and the evidence for the layer
      landed on loads when the drag stops -- a drag crosses hundreds of layers
      and must not fetch a build's worth of them.
        Supported touch devices provide a light tick as the selected layer changes;
@@ -414,6 +429,71 @@ The script validates the production layout before copying anything and
 preserves `private/config.php`, frame data, `app-root.php`, and the public site
 `.htaccess`. It also denies direct web access to the private app and storage.
 
+## Chamber atmosphere from the printer log
+
+The **Chamber atmosphere** card, above the metric charts, plots what the
+printer's own job log records inside the build chamber, one point per printer
+layer: oxygen (%), chamber pressure (mbar), chamber temperature and build plate
+temperature (°C), relative humidity (%) and the environment flow sensor (%).
+Supply-side columns (inlet pressure, inlet flow, filter differential pressure)
+are deliberately not relayed: they describe the gas piping, not the chamber.
+
+How a reading gets here:
+
+1. The monitor reads `/Job Logs/<job>.csv` on the printer FTP, the log of the
+   job its live watch follows, once a minute. It asks only for the bytes
+   appended since its last read (FTP `REST`), in chunks of at most 4 MiB, so
+   every row the printer writes (about one every 2 s) is read; nothing is
+   sampled. Rows are grouped by the log's `Scan System.Current Layer`, which
+   numbers layers as the camera folder does.
+2. Each layer is reduced, per channel, to its lowest, highest and mean reading
+   and how many readings that was. The chart's line is the mean and its shaded
+   band the lowest-to-highest range, so a spike that lasted seconds inside one
+   layer still shows. An empty cell is a missing reading, never zero; a layer
+   with none is a gap. The layer in progress is sent as it grows and once more
+   when the next layer starts.
+3. `review-sync` pulls new or changed summaries from the monitor's loopback
+   API and posts them to `POST /api/v1/ingest/chamber-layers` (ingest token,
+   at most 500 a request). A late retry cannot overwrite a newer summary of the
+   same layer: the one with the later last log row wins.
+4. The viewer reads `GET /api/v1/chamber-layers` when a session opens, then
+   once a minute for what was stored since.
+
+Expect two to four minutes from the printer's reading to the chart: the printer
+writes its log about 16 s behind, and the monitor, the sync agent and the
+viewer each look once a minute or so. It is for awareness over minutes, not an
+alarm. While the session is active, the line under the chart turns amber once
+the newest reading is more than ten minutes old.
+
+The chart shares the camera layers' axis, so its selection and hover line up
+with the other charts; a log layer no camera layer exists for yet appears when
+one does. A session the log never reached shows no card.
+
+### Deploying the chamber log
+
+Each step tolerates the next one not being done yet, so do them in this order:
+
+1. **Back up the remote database, then import
+   `migrations/012_chamber_layers.sql`** with phpMyAdmin.
+2. **Deploy the reviewer:** in cPanel **Git Version Control**, **Update from
+   Remote**, then **Deploy HEAD Commit**. The card stays hidden until rows
+   arrive.
+3. **Restart the sync agent** so it runs the new code (stop the running
+   `run-windows.ps1` supervisor and start it again, or use the Windows
+   launcher). Until the monitor serves the log, the agent skips it quietly and
+   keeps delivering layers; if the reviewer lacks step 1, each pass reports
+   `chamber log delivery failed` and retries, and layers still flow.
+4. **Enable the reader on the monitor:** set `SLM_MACHINE_LOG_ROOT=/Job Logs`
+   in `backend/.env` and restart the backend at a safe moment. During a print
+   use the mid-print restart runbook in `docs/operations.md` (cold resume).
+   The restart also applies the monitor's database migration
+   (`machine_log_layers`). An empty value turns the reader off.
+
+To check it: `GET http://127.0.0.1:8000/api/machine-log/status` on the monitor
+PC reports `state: following`, the log name, rows read and the newest row's
+time; each sync pass reports `chamber_layers_sent`; the card appears for the
+session in the viewer.
+
 ## Viewer at build scale
 
 The build rail can show an approximate **time remaining** once a live FTP
@@ -442,9 +522,12 @@ pixels rather than the layers:
 - Both charts share one layout: a caption over each lane, round-number value
   ticks in a gutter sized to the widest label, and layer numbers along the
   bottom, on canvases of equal height so the two plots line up across the row.
-  The defect chart has two lanes on the same layer axis -- the rolling defect
-  rate (share of the last 40 layers) and, below it, deficit and unrenewed area
-  (share of the bed) -- rather than one scale that would flatten either. A
+  The Defect area chart plots deficit and unrenewed area (share of the bed)
+  per layer; its headline is the latest reported deficit area. The rolling
+  defect rate (share of the last 40 layers) it used to carry was hidden on
+  2026-12-06: it smeared one bad stretch across forty layers either side, and
+  the flagged layers are already marked on the timeline and counted in the
+  notice. `defectRateSeries()` stays in `review-core.js` with its tests. A
   layer without a renewal measurement is a gap, and a build with none dims
   that legend entry.
 - The selected layer's deficit area, unrenewed area, confidence and state are
@@ -518,15 +601,15 @@ pixels rather than the layers:
   fast machine and a slow one. Nothing is wrong with the layers either side --
   the time between them is the finding, and the severity strip has no bad layer
   to colour. It is drawn as a break rather than in amber for that reason.
-- The foot reads `+18h 12m` for the selected layer, and says what that figure
-  is. `captured_at` is the analysis timestamp: the frame's own time on a live
+- The pill on the frame reads `Layer 2354 · 600/600 · +18h 12m` for the
+  selected layer; hovering the figures says what the time is. `captured_at` is the analysis timestamp: the frame's own time on a live
   `watch` run, and the replay's on a `batch` one. The manifest now carries
   `run.mode`, so a live build's figure is print time, a replay's is labelled
   `replay`, a session holding both claims neither, and a layer from a monitor
   that predates the field gets the figure with no claim attached. A replay also
   draws no stoppages: its gaps are the breaks between replay runs, and the
   machine was not even running.
-- Because the whole build is loaded, the defect rate and the **Argon left**
+- Because the whole build is loaded, the charts and the **Argon left**
   figure are computed over the build. They used to be fitted over however many
   pages had been loaded, so they moved when the operator pressed the button.
   Both are recomputed when layers arrive rather than when the selection moves.

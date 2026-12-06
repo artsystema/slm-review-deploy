@@ -226,5 +226,10 @@ export function createDecisionPanel({ basePath, getLayer, getDetail, isMoving, t
   approve.addEventListener('click', () => { void decide('approve'); });
   reject.addEventListener('click', () => { void decide('reject'); });
 
-  return { sync };
+  // Whether a reload would lose something: a token the reviewer typed in (the
+  // public default comes back by itself), a note, or a decision in flight.
+  const holdsUnsavedWork = () => state.busy || Boolean(note.value)
+    || (Boolean(state.token) && state.token !== DEFAULT_REVIEW_TOKEN);
+
+  return { sync, holdsUnsavedWork };
 }

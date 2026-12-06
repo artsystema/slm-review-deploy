@@ -91,6 +91,10 @@ final class SessionDeletionRepository
                 'DELETE FROM session_ends WHERE monitor_instance_id = :monitor_id AND session_local_id = :session_id'
             );
             $deleteEnd->execute(['monitor_id' => $monitorId, 'session_id' => $sessionId]);
+            $deleteChamber = $this->database->prepare(
+                'DELETE FROM chamber_layers WHERE monitor_instance_id = :monitor_id AND session_local_id = :session_id'
+            );
+            $deleteChamber->execute(['monitor_id' => $monitorId, 'session_id' => $sessionId]);
 
             foreach (array_chunk($candidateHashes, 400) as $chunk) {
                 $placeholders = [];

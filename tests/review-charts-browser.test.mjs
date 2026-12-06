@@ -86,6 +86,30 @@ const layers = Array.from({ length: 600 }, (_, position) => {
   };
 });
 
+// The printer log's per-layer summaries for the same layers, as the monitor
+// relays them: a spike of oxygen inside layer 2000, no humidity reported at
+// all, and a stretch (1800-1809) the log never covered.
+function chamberRows(lastRowAt = index => new Date(Date.UTC(2026, 9, 16, 8) + (index - 1755) * 60e3 + 59e3).toISOString()) {
+  return layers
+    .filter(layer => layer.index < 1800 || layer.index > 1809)
+    .map(({ index }) => ({
+      layer_index: index,
+      log_name: '241126_1796547832',
+      complete: index < 2354,
+      row_count: 30,
+      first_row_at: new Date(Date.parse(lastRowAt(index)) - 58e3).toISOString(),
+      last_row_at: lastRowAt(index),
+      channels: {
+        oxygen_pct: { min: 0.07, max: index === 2000 ? 0.9 : 0.1, mean: index === 2000 ? 0.2 : 0.08, n: 30 },
+        chamber_pressure_mbar: { min: 52, max: 54, mean: 53, n: 30 },
+        chamber_temp_c: { min: 39, max: 39.2, mean: 39.1, n: 30 },
+        build_plate_temp_c: { min: 79.8, max: 80.2, mean: 80, n: 30 },
+        chamber_humidity_pct: null,
+        env_flow_pct: { min: 61, max: 63, mean: 62, n: 30 },
+      },
+    }));
+}
+
 function json(response, body) {
   response.setHeader('Content-Type', 'application/json');
   response.end(JSON.stringify(body));
@@ -95,6 +119,9 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
   const rendered = spawnSync('php', [join(import.meta.dirname, 'chamber-panel.test.php'), '--render'], { encoding: 'utf8' });
   assert.equal(rendered.status, 0, rendered.stderr);
   let suppliedLayers = layers;
+  let suppliedChamber = chamberRows();
+  let sessionStatus = null;
+  const chamberQueries = [];
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/') {
@@ -107,7 +134,13 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       return;
     }
     if (url.pathname === '/api/v1/layers/index') {
-      json(response, { layers: suppliedLayers.map(({ media, run, monitor_software_version, ...rest }) => ({ ...rest, analysis: { status: rest.analysis.status, severity: rest.analysis.severity, deficit_area_frac: rest.analysis.deficit_area_frac, renewal_unrenewed_frac: rest.analysis.renewal_unrenewed_frac, dark_curve: rest.analysis.dark_curve, scan: rest.analysis.scan } })), truncated: false, latest_id: suppliedLayers.length, session: null, build: null });
+      json(response, { session: sessionStatus, layers: suppliedLayers.map(({ media, run, monitor_software_version, ...rest }) => ({ ...rest, analysis: { status: rest.analysis.status, severity: rest.analysis.severity, deficit_area_frac: rest.analysis.deficit_area_frac, renewal_unrenewed_frac: rest.analysis.renewal_unrenewed_frac, dark_curve: rest.analysis.dark_curve, scan: rest.analysis.scan } })), truncated: false, latest_id: suppliedLayers.length, build: null });
+      return;
+    }
+    if (url.pathname === '/api/v1/chamber-layers') {
+      chamberQueries.push(Object.fromEntries(url.searchParams));
+      if (url.searchParams.get('since')) { json(response, { layers: [], cursor: url.searchParams.get('since') }); return; }
+      json(response, { layers: suppliedChamber, cursor: suppliedChamber.length ? '2026-10-16 18:00:00.000000' : null });
       return;
     }
     if (url.pathname === '/api/v1/layers') {
@@ -158,7 +191,25 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       });
       assert.deepEqual(reasonBorders, ['1px', '1px'], 'the reason box has an even border, no accent bar');
 
-      assert.deepEqual(await page.locator('#defect-legend span').allTextContents(), ['Defect rate', 'Deficit area', 'Unrenewed']);
+      assert.deepEqual(await page.locator('#defect-legend span').allTextContents(), ['Deficit area', 'Unrenewed'], 'no rolling defect rate');
+      assert.equal(await page.locator('#defect-label').textContent(), '0.04%', 'the headline is the latest deficit area');
+
+      // The frame's position rides in the pill on the image; the row under the
+      // timeline is the transport alone, centred, in play-step-finding order.
+      assert.equal(await page.locator('#frame-caption').count(), 0);
+      assert.equal(await page.locator('#timeline-count').count(), 0);
+      assert.equal(await page.locator('.keyboard-hint').count(), 0);
+      assert.equal(await page.locator('#stage-hint-layer').textContent(), 'Layer 2354');
+      assert.match(await page.locator('#stage-hint-meta').textContent(), /^600\/600 · \+9h 59m/);
+      assert.deepEqual(
+        await page.locator('.transport button').evaluateAll(nodes => nodes.map(node => node.id)),
+        ['finding-back', 'step-back', 'play-back', 'play-toggle', 'step-forward', 'finding-forward'],
+      );
+      assert.equal(await page.locator('#step-back').getAttribute('title'), 'Previous layer (←)');
+      const foot = await page.locator('.timeline-foot').boundingBox();
+      const transport = await page.locator('.transport').boundingBox();
+      assert.ok(Math.abs((transport.x + transport.width / 2) - (foot.x + foot.width / 2)) < 2, 'transport is centred');
+      assert.ok((await page.locator('#play-toggle').boundingBox()).width >= 36, 'transport targets are at least 36 px');
       assert.deepEqual(await page.locator('#curve-legend span').allTextContents(), ['Observed length', 'Span', 'Rule severity']);
       assert.equal(await page.locator('.quality-chart-card #curve-chart').count(), 0, 'curve chart is not nested in rolling quality');
       assert.equal(await page.locator('.metrics-grid > .curve-chart-card').count(), 1, 'curve chart has its own card');
@@ -172,6 +223,19 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       const argon = await page.locator('#argon-chart').boundingBox();
       const curve = await page.locator('#curve-chart').boundingBox();
       const scan = await page.locator('#scan-chart').boundingBox();
+      const chamberLog = await page.locator('#chamber-log-chart').boundingBox();
+      // The printer log: its own full-width card above the metric grid, one
+      // legend entry per chamber channel, and humidity marked as never reported.
+      assert.equal(await page.locator('#chamber-log-card').isVisible(), true);
+      assert.ok(chamberLog.y + chamberLog.height < defect.y, 'the chamber log sits above the metric cards');
+      assert.ok(chamberLog.height > defect.height * 1.5, 'five lanes get a taller canvas');
+      assert.deepEqual(await page.locator('#chamber-log-legend span').allTextContents(),
+        ['Oxygen', 'Chamber pressure', 'Chamber temperature', 'Build plate temperature', 'Humidity', 'Env. flow']);
+      assert.deepEqual(await page.locator('#chamber-log-legend span.is-missing').allTextContents(), ['Humidity']);
+      assert.equal(await page.locator('#chamber-log-label').textContent(), 'L2354 · O₂ 0.08% · 39.10 °C');
+      assert.match(await page.locator('#chamber-log-age').textContent(), /^Last log reading .*2026.*\.$/, 'an ended build is dated, not aged');
+      assert.equal(await page.locator('#chamber-log-age').getAttribute('data-state'), 'fresh');
+      assert.deepEqual(chamberQueries[0], { monitor_instance_id: monitor, session_id: '4' });
       if (width > 760) {
         assert.ok(Math.abs(curve.y - scan.y) < 1, 'curve and time charts share the second desktop row');
         assert.ok(Math.abs(scan.x - argon.x) < 1, 'the time chart sits under argon');
@@ -183,7 +247,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
         assert.ok(argon.x > defect.x + defect.width, 'argon occupies the second desktop column');
       }
       // Something was drawn in the gutter (tick labels) and along the bottom (layer numbers).
-      const inked = await page.evaluate(() => ['#defect-chart', '#argon-chart', '#curve-chart', '#scan-chart'].map(id => {
+      const inked = await page.evaluate(() => ['#defect-chart', '#argon-chart', '#curve-chart', '#scan-chart', '#chamber-log-chart'].map(id => {
         const canvas = document.querySelector(id);
         const ratio = window.devicePixelRatio || 1;
         const context = canvas.getContext('2d');
@@ -192,10 +256,11 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
         const any = data => data.some((value, index) => index % 4 === 3 && value > 0);
         return [any(gutter), any(floor)];
       }));
-      assert.deepEqual(inked, [[true, true], [true, true], [true, true], [true, true]], 'all charts carry axis labels');
+      assert.deepEqual(inked, [[true, true], [true, true], [true, true], [true, true], [true, true]], 'all charts carry axis labels');
       await page.mouse.move(defect.x + defect.width * 0.55, defect.y + defect.height * 0.45);
       await page.locator('#defect-chart-tooltip:not([hidden])').waitFor();
-      assert.match(await page.locator('#defect-chart-tooltip').textContent(), /Layer \d+.*Defect rate.*Deficit area.*Unrenewed/s);
+      assert.match(await page.locator('#defect-chart-tooltip').textContent(), /Layer \d+.*Deficit area.*Unrenewed/s);
+      assert.doesNotMatch(await page.locator('#defect-chart-tooltip').textContent(), /Defect rate/);
       await page.mouse.move(argon.x + argon.width * 0.55, argon.y + argon.height * 0.45);
       await page.locator('#argon-chart-tooltip:not([hidden])').waitFor();
       assert.match(await page.locator('#argon-chart-tooltip').textContent(), /Layer \d+.*CH 1.*CH 2/s);
@@ -224,6 +289,20 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
         await page.locator('#curve-chart-tooltip:not([hidden])').waitFor();
         assert.match(await page.locator('#curve-chart-tooltip').textContent(), /Observed length.*Rule severity/s);
       }
+      // The spike's layer reports its mean and its range; humidity is not
+      // reported rather than zero.
+      await page.locator('#chamber-log-chart').scrollIntoViewIfNeeded();
+      const logBox = await page.locator('#chamber-log-chart').boundingBox();
+      let found = false;
+      for (let step = 0; step <= 400 && !found; step += 1) {
+        await page.mouse.move(logBox.x + logBox.width * (0.3 + step * 0.0005), logBox.y + logBox.height * 0.5);
+        found = /Layer 2000(?!\d)/.test(await page.locator('#chamber-log-chart-tooltip').textContent());
+      }
+      assert.ok(found, `the pointer reached layer 2000 at ${width} px`);
+      const tip = await page.locator('#chamber-log-chart-tooltip').textContent();
+      assert.match(tip, /Oxygen0\.20 % \(0\.07 – 0\.90\)/);
+      assert.match(tip, /Humiditynot reported/);
+      assert.match(tip, /Chamber temperature39\.10 °C \(39\.00 – 39\.20\)/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal page scroll');
       if (process.env.REVIEW_SCREENSHOTS) {
         await page.screenshot({ path: join(process.env.REVIEW_SCREENSHOTS, `review-charts-${width}.png`), fullPage: true });
@@ -231,6 +310,17 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.deepEqual(pageErrors, []);
       await page.close();
     }
+    // A running build whose log stopped arriving says so under the chart.
+    sessionStatus = { state: 'active', ended_at: null };
+    suppliedChamber = chamberRows(() => new Date(Date.now() - 25 * 60e3).toISOString());
+    const livePage = await browser.newPage({ viewport: { width: 1200, height: 1100 } });
+    await livePage.goto(`http://127.0.0.1:${server.address().port}/`);
+    await livePage.locator('#chamber-log-age[data-state="stale"]').waitFor();
+    assert.match(await livePage.locator('#chamber-log-age').textContent(), /^No new log readings for 25m/);
+    await livePage.close();
+    sessionStatus = null;
+    suppliedChamber = chamberRows();
+
     const flaggedPage = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
     await flaggedPage.goto(`http://127.0.0.1:${server.address().port}/#m=${monitor}&s=4&r=4&l=2065`);
     await flaggedPage.locator('#layer-title', { hasText: 'Layer 2065' }).waitFor();
@@ -247,6 +337,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(5).getAttribute('class'), 'layer-stat is-warning');
     await flaggedPage.close();
 
+    suppliedChamber = [];
     suppliedLayers = layers.map(layer => ({
       ...layer,
       analysis: { ...layer.analysis, dark_curve: null, scan: null },
@@ -257,6 +348,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     await oldPage.locator('#layer-title', { hasText: 'Layer 2354' }).waitFor();
     assert.equal(await oldPage.locator('#argon-chart-card').isVisible(), false);
     assert.equal(await oldPage.locator('#curve-chart-card').isVisible(), false);
+    assert.equal(await oldPage.locator('#chamber-log-card').isVisible(), false, 'no log, no card');
     assert.equal(await oldPage.locator('.argon-panel').isVisible(), false);
     // Capture times still give a layer cycle on an older live build, so the
     // time card stays, with both scan series marked as not reported.

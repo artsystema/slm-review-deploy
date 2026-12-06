@@ -85,7 +85,11 @@ test('chamber and build rail layouts work across widths; chamber access follows 
       assert.ok(frameBox.width <= chamberBox.width && frameBox.width >= chamberBox.width - 3, 'player should span the card like the evidence stage');
       assert.ok(frameBox.height >= frameBox.width * 0.75 - 2, 'player should be at least 4:3, with no caption strip below the picture');
       await assertEventually(async () => assert.equal(await page.locator('#chamber-badge').getAttribute('data-state'), 'live'));
-      assert.match(await page.locator('#chamber-caption').textContent(), /640 × 480 · 12 FPS · updated /);
+      assert.match(await page.locator('#chamber-meta').textContent(), /640 × 480 · 12 FPS · updated /);
+      const headingBox = await page.locator('.chamber-live-heading').boundingBox();
+      const metaBox = await page.locator('#chamber-meta').boundingBox();
+      assert.ok(metaBox.y + metaBox.height <= headingBox.y + headingBox.height, 'picture facts sit in the heading, above the picture');
+      assert.equal(await page.locator('#chamber-caption').count(), 0, 'no caption strip under the picture');
       assert.equal(await page.locator('#chamber-live-status').isVisible(), false, 'no message is laid over a live picture');
       await assertEventually(async () => assert.equal(await page.frameLocator('#chamber-live-player').locator('body[data-hosted="1"]').count(), 1));
       const enlargeBox = await page.locator('#chamber-lightbox-open').boundingBox();
@@ -126,7 +130,7 @@ test('chamber and build rail layouts work across widths; chamber access follows 
       await assertEventually(async () => assert.equal(await frame.getAttribute('src'), null));
       assert.match(await page.locator('#chamber-live-status').textContent(), /paused/i);
       assert.equal(await page.locator('#chamber-badge').getAttribute('data-state'), 'paused');
-      assert.match(await page.locator('#chamber-caption').textContent(), /On demand/);
+      assert.equal(await page.locator('#chamber-meta').textContent(), '', 'no picture, no picture facts');
       assert.equal(accessRequests, beforeHide);
       await page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
