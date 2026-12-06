@@ -12,6 +12,7 @@ final class Application
         private Config $config,
         private PublicationRepository $publications,
         private SessionEndRepository $sessionEnds,
+        private ChamberLayerRepository $chamberLayers,
         private ReviewRepository $review,
         private LayerReviewRepository $layerReviews,
         private SessionDeletionRepository $sessionDeletion,
@@ -29,6 +30,7 @@ final class Application
             $config,
             new PublicationRepository($database, $mediaStore),
             new SessionEndRepository($database),
+            new ChamberLayerRepository($database),
             new ReviewRepository($database),
             new LayerReviewRepository($database),
             new SessionDeletionRepository($database, $mediaStore),
@@ -75,6 +77,25 @@ final class Application
             $body = $request->jsonBody(1024);
             $this->sessionEnds->record($body['value']);
             Response::json(200, ['status' => 'ended']);
+        }
+        if ($method === 'POST' && $path === '/api/v1/ingest/chamber-layers') {
+            $this->requireIngestToken($request);
+            // ~600 bytes a layer; 500 layers is the per-request cap.
+            $body = $request->jsonBody(1024 * 1024);
+            $stored = $this->chamberLayers->record($body['value']);
+            Response::json(200, ['status' => 'stored', 'stored' => $stored]);
+        }
+        if ($method === 'GET' && $path === '/api/v1/chamber-layers') {
+            // The printer's chamber readings for one session, per layer. Read
+            // like the layer index: behind the site's own access control.
+            $monitorId = self::monitorQuery($request);
+            $sessionId = self::positiveQuery($request, 'session_id', true);
+            $since = $request->query('since');
+            if ($since !== null && (!is_string($since)
+                || preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/D', $since) !== 1)) {
+                throw new HttpError(422, 'since must be a cursor this API returned');
+            }
+            Response::json(200, $this->chamberLayers->forSession($monitorId, (int) $sessionId, $since));
         }
         if ($method === 'POST' && $path === '/api/v1/ingest/publications') {
             $this->requireIngestToken($request);
@@ -424,7 +445,7 @@ final class Application
       <section class="selected-grid" aria-label="Live chamber and selected layer" data-i18n-aria="selected.aria">
         <aside id="chamber-live" class="panel chamber-live" aria-label="Live chamber" data-i18n-aria="chamber.title">
           <div class="chamber-live-heading">
-            <div class="chamber-live-title"><span class="chamber-live-kicker" data-i18n="chamber.kicker">CAMERA</span><h2 data-i18n="chamber.title">Live chamber</h2></div>
+            <div class="chamber-live-title"><div class="chamber-live-kicker"><span data-i18n="chamber.kicker">CAMERA</span><span id="chamber-meta" class="chamber-meta"></span></div><h2 data-i18n="chamber.title">Live chamber</h2></div>
             <span id="chamber-badge" class="chamber-badge" data-state="connecting"><span class="chamber-badge-dot" aria-hidden="true"></span><span id="chamber-badge-label" data-i18n="chamber.badge.connecting">Connecting</span></span>
             <button id="chamber-lightbox-close" class="chamber-lightbox-close" type="button" aria-label="Close enlarged video" data-i18n-aria="chamber.close" hidden>&times;</button>
           </div>
@@ -436,7 +457,6 @@ final class Application
               <button id="chamber-lightbox-open" class="chamber-lightbox-open" type="button" aria-label="Enlarge video" data-i18n-aria="chamber.enlarge" title="Enlarge video" data-i18n-title="chamber.enlarge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
             </div>
           </div>
-          <p id="chamber-caption" class="chamber-caption" data-i18n="chamber.caption_idle">On demand · protected relay</p>
         </aside>
         <div id="chamber-lightbox-backdrop" class="chamber-lightbox-backdrop" hidden></div>
         <article class="panel viewer-card">
@@ -459,9 +479,8 @@ final class Application
               <button id="zoom-reset" type="button" aria-label="Reset zoom" data-i18n-aria="view.zoom_reset">1&times;</button>
               <button id="zoom-in" type="button" aria-label="Zoom in" data-i18n-aria="view.zoom_in">+</button>
             </div>
-            <div id="stage-hint" class="stage-hint" aria-hidden="true"></div>
+            <div id="stage-hint" class="stage-hint" aria-hidden="true"><span id="stage-hint-layer" class="stage-hint-layer"></span><span id="stage-hint-meta" class="stage-hint-meta"></span></div>
           </div>
-          <p id="frame-caption" class="frame-caption" data-i18n="evidence.none_selected">No evidence selected.</p>
           <!-- The whole build, not the layers this service happens to hold. The
                scrubber below spans what has arrived; this spans what the job
                says will exist, so the gap between the two IS the upload lag and
@@ -496,10 +515,15 @@ final class Application
             </div>
             <div class="timeline-foot">
               <div class="transport" role="group" aria-label="Timeline transport" data-i18n-aria="timeline.transport">
-                <button id="finding-back" class="transport-button is-finding" type="button" aria-label="Previous flagged layer" title="Previous flagged layer (N)" data-i18n-aria="timeline.previous_finding">
+                <button id="finding-back" class="transport-button is-finding" type="button" aria-label="Previous flagged layer" data-i18n-aria="timeline.previous_finding">
                   <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                     <path d="M9.8 3.4 5.2 8l4.6 4.6V3.4z"/>
                     <circle cx="12.1" cy="8" r="1.5"/>
+                  </svg>
+                </button>
+                <button id="step-back" class="transport-button" type="button" aria-label="Previous layer" data-i18n-aria="timeline.previous">
+                  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                    <path d="M11 3.6 5.6 8 11 12.4zM5 3.5h1.6v9H5z"/>
                   </svg>
                 </button>
                 <button id="play-back" class="transport-button" type="button" aria-pressed="false" aria-label="Play backwards through the build" data-i18n-aria="timeline.play_back">
@@ -508,9 +532,10 @@ final class Application
                     <path class="icon-pause" d="M5 3.5h2.2v9H5zm3.8 0H11v9H8.8z"/>
                   </svg>
                 </button>
-                <button id="step-back" class="transport-button" type="button" aria-label="Previous layer" data-i18n-aria="timeline.previous">
+                <button id="play-toggle" class="transport-button" type="button" aria-pressed="false" aria-label="Play through the build" data-i18n-aria="timeline.play">
                   <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                    <path d="M11 3.6 5.6 8 11 12.4zM5 3.5h1.6v9H5z"/>
+                    <path class="icon-play" d="M5.5 3.6 12 8l-6.5 4.4z"/>
+                    <path class="icon-pause" d="M5 3.5h2.2v9H5zm3.8 0H11v9H8.8z"/>
                   </svg>
                 </button>
                 <button id="step-forward" class="transport-button" type="button" aria-label="Next layer" data-i18n-aria="timeline.next">
@@ -518,21 +543,13 @@ final class Application
                     <path d="M5 3.6 10.4 8 5 12.4zM9.4 3.5H11v9H9.4z"/>
                   </svg>
                 </button>
-                <button id="play-toggle" class="transport-button" type="button" aria-pressed="false" aria-label="Play through the build" data-i18n-aria="timeline.play">
-                  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                    <path class="icon-play" d="M5.5 3.6 12 8l-6.5 4.4z"/>
-                    <path class="icon-pause" d="M5 3.5h2.2v9H5zm3.8 0H11v9H8.8z"/>
-                  </svg>
-                </button>
-                <button id="finding-forward" class="transport-button is-finding" type="button" aria-label="Next flagged layer" title="Next flagged layer (n)" data-i18n-aria="timeline.next_finding">
+                <button id="finding-forward" class="transport-button is-finding" type="button" aria-label="Next flagged layer" data-i18n-aria="timeline.next_finding">
                   <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                     <path d="M6.2 3.4 10.8 8l-4.6 4.6V3.4z"/>
                     <circle cx="3.9" cy="8" r="1.5"/>
                   </svg>
                 </button>
               </div>
-              <span id="timeline-count" class="timeline-count"></span>
-              <span class="keyboard-hint" data-i18n="timeline.hint">Drag to scrub, away for fine &middot; arrows to step &middot; n for the next flagged layer</span>
             </div>
             <div id="filmstrip" class="filmstrip" role="listbox" aria-label="Layer filmstrip" data-i18n-aria="timeline.filmstrip"></div>
           </div>
@@ -560,8 +577,9 @@ final class Application
           <section class="argon-panel"><div class="subheading"><span data-i18n="argon.title">Argon snapshot</span><strong id="argon-combined">--</strong></div><div id="argon-state" class="argon-state" data-i18n="argon.unavailable">Argon context unavailable.</div><div id="argon-runway" class="argon-runway" data-state="muted">Argon left: --</div></section>
         </aside>
       </section>
+      <article id="chamber-log-card" class="panel chart-card chamber-log-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="chamber_log.eyebrow">PRINTER PROCESS LOG</p><h2 data-i18n="chamber_log.title">Chamber atmosphere</h2></div><strong id="chamber-log-label">--</strong></div><div id="chamber-log-legend" class="chart-legend"></div><canvas id="chamber-log-chart" height="380" aria-label="Chamber atmosphere chart" data-i18n-aria="chamber_log.aria"></canvas><p class="chart-note"><span id="chamber-log-age" class="chamber-log-age" data-state="fresh"></span> <span data-i18n="chamber_log.note">From the printer’s own job log, summarised per printer layer: the line is the layer’s mean, the shaded band its lowest to highest reading, so a short spike inside a layer still shows. Supply-side readings (inlet pressure and flow, filter) are left out. A missing reading is a gap, never zero.</span></p></article>
       <section id="metrics-grid" class="metrics-grid" data-layout="quality-only">
-        <article class="panel chart-card quality-chart-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="quality.eyebrow">ROLLING QUALITY</p><h2 data-i18n="quality.title">Defect rate</h2></div><strong id="defect-rate">--</strong></div><div id="defect-legend" class="chart-legend"></div><canvas id="defect-chart" height="168" aria-label="Rolling defect rate chart" data-i18n-aria="quality.aria"></canvas><p id="defect-note" class="chart-note"></p></article>
+        <article class="panel chart-card quality-chart-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="quality.eyebrow">MEASURED PER LAYER</p><h2 data-i18n="quality.title">Defect area</h2></div><strong id="defect-label">--</strong></div><div id="defect-legend" class="chart-legend"></div><canvas id="defect-chart" height="168" aria-label="Defect area chart" data-i18n-aria="quality.aria"></canvas><p id="defect-note" class="chart-note"></p></article>
         <article id="curve-chart-card" class="panel chart-card curve-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="curve_chart.eyebrow">SURFACE EVIDENCE</p><h2 data-i18n="curve_chart.title">Dark curve</h2></div><strong id="curve-label">--</strong></div><div id="curve-legend" class="chart-legend"></div><canvas id="curve-chart" height="168" aria-label="Dark curve evidence chart" data-i18n-aria="curve_chart.aria"></canvas><p class="chart-note" data-i18n="curve_chart.note">Observed centerline length and span are measurements; severity is the versioned curve rule result.</p></article>
         <article id="argon-chart-card" class="panel chart-card argon-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="argon_chart.eyebrow">CAPTURED WITH LAYER</p><h2 data-i18n="argon_chart.title">Argon channels</h2></div><strong id="argon-label">--</strong></div><div id="argon-legend" class="chart-legend"></div><canvas id="argon-chart" height="168" aria-label="Argon snapshot chart" data-i18n-aria="argon_chart.aria"></canvas><p class="chart-note" data-i18n="argon_chart.note">Values are never interpolated. On a build longer than this chart is wide, each pixel column shows the highest and lowest reading in it, and becomes a gap only where the whole column was unreadable.</p></article>
         <article id="scan-chart-card" class="panel chart-card scan-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="scan_chart.eyebrow">PRINTER TIMING</p><h2 data-i18n="scan_chart.title">Time per layer</h2></div><strong id="scan-label">--</strong></div><div id="scan-legend" class="chart-legend"></div><canvas id="scan-chart" height="168" aria-label="Time per layer chart" data-i18n-aria="scan_chart.aria"></canvas><p class="chart-note" data-i18n="scan_chart.note">Measured scan: previous layer’s after-recoat photo to this layer’s after-exposure photo, live watch only. Plan: the job file. Cycle: between consecutive layers’ captures. Layers planned at 0 s (nothing to expose) are skipped; other gaps are not recorded, never zero. The axis is capped at the 98th percentile.</p></article>

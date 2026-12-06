@@ -6,7 +6,6 @@ import {
   curveSeries,
   formatScanDuration,
   decimate,
-  defectRateSeries,
   detectorFindings,
   elapsedSeries,
   elapsedTicks,
@@ -59,8 +58,8 @@ import {
 // the time-per-layer chart added scanSeries/quantile and more keys (-2),
 // then skipped planned-0 layers (-3).
 } from './review-core.js?v=20261125-3';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261125-3';
-import { createDecisionPanel } from './decision-panel.js?v=20261006';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261206';
+import { createDecisionPanel } from './decision-panel.js?v=20261206';
 
 const LANGUAGE_KEY = 'slm-review-language';
 const THEME_KEY = 'slm-review-theme';
@@ -140,12 +139,12 @@ const stage = el('stage');
 const viewport = el('stage-viewport');
 const stageImage = el('stage-image');
 const stageEmpty = el('stage-empty');
-const stageHint = el('stage-hint');
+const stageHintLayer = el('stage-hint-layer');
+const stageHintMeta = el('stage-hint-meta');
 const scrubber = el('scrubber');
 const scrubCanvas = el('scrub-canvas');
 const playhead = el('scrub-playhead');
 const bubble = el('scrub-bubble');
-const timelineCount = el('timeline-count');
 const buildRail = el('build-rail');
 const buildRailName = el('build-rail-name');
 const buildRailTrack = el('build-rail-track');
@@ -174,7 +173,7 @@ const chamberStatus = el('chamber-live-status');
 const chamberMedia = el('chamber-media');
 const chamberBadge = el('chamber-badge');
 const chamberBadgeLabel = el('chamber-badge-label');
-const chamberCaption = el('chamber-caption');
+const chamberMeta = el('chamber-meta');
 const chamberEnlarge = el('chamber-lightbox-open');
 const chamberClose = el('chamber-lightbox-close');
 const chamberBackdrop = el('chamber-lightbox-backdrop');
@@ -246,10 +245,12 @@ function renderChamber() {
   chamberBadgeLabel.dataset.i18n = `chamber.badge.${view.badge}`;
   chamberBadgeLabel.textContent = t(`chamber.badge.${view.badge}`);
   chamberMedia.classList.toggle('is-loading', Boolean(view.loading));
+  // The picture's own facts ride in the heading beside the kicker. With no
+  // picture there is nothing to say there: the badge and the message on the
+  // stage already carry the state.
   if (video) {
     const uploaded = new Date(video.uploadedAt);
-    delete chamberCaption.dataset.i18n;
-    chamberCaption.textContent = t('chamber.caption_live', {
+    chamberMeta.textContent = t('chamber.meta', {
       width: video.width,
       height: video.height,
       fps: video.fps,
@@ -258,8 +259,7 @@ function renderChamber() {
         : uploaded.toLocaleTimeString(localeFor(language), { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     });
   } else {
-    chamberCaption.dataset.i18n = 'chamber.caption_idle';
-    chamberCaption.textContent = t('chamber.caption_idle');
+    chamberMeta.textContent = '';
   }
 }
 
@@ -554,6 +554,7 @@ function setTheme(next, persist = true) {
     renderCurveChart();
     renderScanChart();
   }
+  renderChamberLogChart();
 }
 
 function setLanguage(next) {
@@ -580,7 +581,15 @@ async function api(path, options = {}) {
     headers: { Accept: 'application/json', ...(options.headers || {}) },
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(body.error || `HTTP ${response.status}`);
+    error.status = response.status;
+    // This application always answers with a JSON `error`. A refusal without
+    // one came from in front of it: cPanel Directory Privacy or the host's
+    // firewall. See recoverSiteAccess().
+    error.fromSite = typeof body.error !== 'string';
+    throw error;
+  }
   return body;
 }
 
@@ -751,7 +760,6 @@ function invalidateSeries() { seriesCache = null; }
 
 function series() {
   if (seriesCache) return seriesCache;
-  const windowSize = Math.min(40, Math.max(1, state.layers.length));
   let eligibleCount = 0;
   let flaggedCount = 0;
   for (const layer of state.layers) {
@@ -759,8 +767,6 @@ function series() {
     if (isFlagged(layer)) flaggedCount += 1;
   }
   seriesCache = {
-    windowSize,
-    defect: defectRateSeries(state.layers, windowSize),
     area: areaSeries(state.layers),
     curve: curveSeries(state.layers),
     scan: scanSeries(state.layers),
@@ -1236,6 +1242,9 @@ async function loadLayers() {
     state.unseen = 0;
     state.window = { from: 0, count: state.layers.length };
     state.selectedId = state.layers.at(-1)?.id ?? null;
+    // Every way of changing session passes through here; the chamber log
+    // follows, and starts empty rather than drawing the last session's rows.
+    if (chamberLogKey() !== chamberLog.key) loadChamberLog(true);
     reportCounts();
     render();
     // The address bar is the share affordance, so it carries a usable link from
@@ -1382,6 +1391,53 @@ function reportCounts(extra = '') {
 
 // ---------- live updates ----------
 
+// At most one automatic reload per this long, so a site that keeps refusing
+// cannot put the page into a reload loop.
+const ACCESS_RELOAD_GAP_MS = 5 * 60 * 1000;
+const ACCESS_RELOAD_KEY = 'slm-review-access-reload';
+
+/** Whether reloading now would throw away something the reviewer is doing. */
+function reloadWouldLoseWork() {
+  const active = document.activeElement;
+  return Boolean(
+    document.querySelector('dialog[open]')
+    || (active && ['INPUT', 'TEXTAREA'].includes(active.tagName))
+    || decisionPanel.holdsUnsavedWork(),
+  );
+}
+
+/**
+ * A live poll the site itself refused, rather than this application.
+ *
+ * A 401 or 403 with no JSON body comes from cPanel Directory Privacy or the
+ * host in front of PHP, and a background request cannot answer it: retrying
+ * the same fetch only collects the same refusal, which is why the viewer used
+ * to sit on "Retrying" forever while a manual reload fixed it. A navigation
+ * can re-run the sign-in, so the page reloads itself -- the selection and view
+ * are in the URL hash and survive. It first asks for the page itself: a 200
+ * or a 401 (the password prompt a navigation shows) means a reload will land
+ * somewhere useful, while a 403 for the page too means the site is refusing
+ * this browser outright, and reloading would only swap this page for the
+ * host's error page.
+ *
+ * Returns the notice key to show, or null when a reload has started.
+ */
+async function recoverSiteAccess() {
+  const last = Number(window.sessionStorage?.getItem(ACCESS_RELOAD_KEY) || 0);
+  if (Date.now() - last < ACCESS_RELOAD_GAP_MS || document.hidden || reloadWouldLoseWork()) {
+    return 'notice.access_reload';
+  }
+  let pageStatus = 0;
+  try {
+    pageStatus = (await fetch(window.location.pathname, { cache: 'no-store' })).status;
+  } catch { /* offline: retrying is the right answer, not a reload */ }
+  if (pageStatus !== 200 && pageStatus !== 401) return 'notice.access_reload';
+  window.sessionStorage?.setItem(ACCESS_RELOAD_KEY, String(Date.now()));
+  writeHash();
+  window.location.reload();
+  return null;
+}
+
 function schedulePoll(delay = POLL_MIN_MS) {
   window.clearTimeout(state.pollTimer);
   state.pollDelay = delay;
@@ -1397,7 +1453,9 @@ async function poll() {
     const parameters = sessionParameters();
     if (parameters === null) { schedulePoll(POLL_MIN_MS); return; }
     parameters.set('since_id', String(state.latestId));
-    const payload = await api(`/api/v1/layers?${parameters}`);
+    // Never answered from the HTTP cache: the same URL repeats while a poll is
+    // failing, and a cached refusal would outlive whatever caused it.
+    const payload = await api(`/api/v1/layers?${parameters}`, { cache: 'no-store' });
     applySessionStatus(payload.session);
     // The poll returns full rows, so a layer that arrives live is already
     // detailed: following a build never waits for a second request.
@@ -1435,7 +1493,12 @@ async function poll() {
     // A full page means the viewer is behind; drain it before idling again.
     schedulePoll(payload.more ? 250 : POLL_MIN_MS);
   } catch (error) {
-    setNotice(t('notice.live_error', { error: error.message }), true);
+    let key = 'notice.live_error';
+    if (error.fromSite && [401, 403].includes(error.status)) {
+      key = await recoverSiteAccess();
+      if (!key) return;
+    }
+    setNotice(t(key, { error: error.message }), true);
     schedulePoll(Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, state.pollDelay * 2)));
   }
 }
@@ -1509,6 +1572,7 @@ function render() {
   renderArgonChart();
   renderCurveChart();
   renderScanChart();
+  renderChamberLogChart();
   renderSelection();
 }
 
@@ -1576,6 +1640,14 @@ function updateTransport() {
   playBack.setAttribute('aria-pressed', String(backward));
   playToggle.setAttribute('aria-label', t(forward ? 'timeline.stop' : 'timeline.play'));
   playBack.setAttribute('aria-label', t(backward ? 'timeline.stop' : 'timeline.play_back'));
+  // The shortcuts the footer used to spell out live on the controls they
+  // stand for.
+  playToggle.title = playToggle.getAttribute('aria-label');
+  playBack.title = playBack.getAttribute('aria-label');
+  stepBackButton.title = `${t('timeline.previous')} (←)`;
+  stepForwardButton.title = `${t('timeline.next')} (→)`;
+  findingBack.title = `${t('timeline.previous_finding')} (Shift+N)`;
+  findingForward.title = `${t('timeline.next_finding')} (N)`;
   // A control that does nothing when pressed reads as a broken one.
   const total = state.layers.length;
   const at = selectedIndex();
@@ -1679,15 +1751,27 @@ function renderSelector() {
   selector.querySelector('button.selected')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
 
+/**
+ * The pill on the image: which layer, and what the stage is showing of it.
+ *
+ * The layer half is set here; the position-and-elapsed half moves with the
+ * playhead and is set by positionPlayhead(). The note is the part that used to
+ * be a caption under the frame and still matters -- a preview is a small image
+ * shown large, and nobody should read a verdict off it.
+ */
+function setStageHint(layer, noteKey = null, values = {}) {
+  const label = layer ? t('layer', { index: layer.index }) : '';
+  stageHintLayer.textContent = noteKey ? `${label} · ${t(noteKey, values)}` : label;
+}
+
 function renderStage() {
   const chosen = selected();
   const layer = detailed(chosen);
-  const caption = el('frame-caption');
   if (!layer) {
     showImage(null);
     stageEmpty.hidden = false;
     stageEmpty.textContent = t('evidence.none_data');
-    caption.textContent = t('evidence.none_selected');
+    setStageHint(null);
     return;
   }
   const current = currentMedia(layer);
@@ -1702,10 +1786,9 @@ function renderStage() {
     if (preview) {
       stage.classList.remove('is-waiting');
       stageEmpty.hidden = true;
-      stageHint.textContent = t('layer', { index: layer.index });
+      setStageHint(layer, 'evidence.preview_note');
       stageImage.alt = t('evidence.preview_alt', { index: layer.index });
       showImage(preview);
-      caption.textContent = t('evidence.preview_caption', { index: layer.index });
       return;
     }
     // Waiting for this layer's detail and having none published are different
@@ -1716,37 +1799,33 @@ function renderStage() {
       // the most disruptive way of saying it -- and it would not be the held
       // view anyway. The shimmer carries the message instead.
       stage.classList.add('is-waiting');
-      stageHint.textContent = t('layer', { index: layer.index });
+      setStageHint(layer, 'evidence.loading_note');
       stageEmpty.hidden = Boolean(stageImage.getAttribute('src'));
       stageEmpty.textContent = t('evidence.loading');
-      caption.textContent = t('evidence.loading_caption', { index: layer.index });
       return;
     }
     stage.classList.remove('is-waiting');
     showImage(null);
     stageEmpty.hidden = false;
     stageEmpty.textContent = t('evidence.none_published');
-    caption.textContent = t('evidence.none_raw');
+    setStageHint(layer);
     return;
   }
   stage.classList.remove('is-waiting');
   stageEmpty.hidden = true;
-  stageHint.textContent = t('layer', { index: layer.index });
   if (state.grid) {
     renderGrid(layer);
     const views = layerMedia(layer).length;
-    caption.textContent = t('evidence.all_caption', {
+    setStageHint(layer, 'evidence.views_note', {
       count: views,
       noun: t(views === 1 ? 'noun.view' : 'noun.views'),
-      index: layer.index,
     });
     return;
   }
+  setStageHint(layer);
   stageImage.alt = `${t('layer', { index: layer.index })} ${mediaLabel(current.role)}`;
   showImage(current.url);
   prefetchAround(selectedIndex());
-  const dimensions = current.width && current.height ? `${current.width} x ${current.height}` : t('dimensions.unknown');
-  caption.textContent = `${mediaLabel(current.role)} / ${dimensions}${current.stage ? ` / ${current.stage}` : ''}`;
 }
 
 function renderSidebar() {
@@ -2079,14 +2158,11 @@ function positionPlayhead() {
   const qualifierKey = ELAPSED_QUALIFIER[basis] ?? '';
   const qualifier = qualifierKey ? t(qualifierKey) : '';
   const since = elapsed == null ? '' : ` · ${formatElapsed(elapsed)}${qualifier}`;
-  // Terse on purpose: six controls and this line share a phone's width, and the
-  // controls are sized for a thumb rather than a cursor, so the line gives way.
-  // `L` matches the scrub bubble, and the slider's aria-valuetext still spells
-  // it out for anything reading the page aloud.
-  timelineCount.textContent = total
-    ? `${t('layer.short', { index: state.layers[at]?.index ?? '?' })} · ${at + 1}/${total}${since}`
-    : t('timeline.none');
-  timelineCount.title = elapsed == null ? '' : t(ELAPSED_MEANING[basis]);
+  // Beside the layer number on the image, so the transport row is the
+  // controls alone. The slider's aria-valuetext still spells the layer out for
+  // anything reading the page aloud.
+  stageHintMeta.textContent = total ? `${at + 1}/${total}${since}` : '';
+  stageHintMeta.title = elapsed == null ? '' : t(ELAPSED_MEANING[basis]);
   scrubber.setAttribute('aria-valuenow', String(total ? at : 0));
   const current = selected();
   scrubber.setAttribute('aria-valuetext', current
@@ -2909,7 +2985,7 @@ function canvasContext(id) {
 // every keystroke. Keeping the drawn series on an offscreen copy means moving
 // the marker costs one blit rather than replotting a build. The plot frame is
 // kept beside it, because the marker has to land where the series were drawn.
-const CHART_IDS = ['#defect-chart', '#argon-chart', '#curve-chart', '#scan-chart'];
+const CHART_IDS = ['#defect-chart', '#argon-chart', '#curve-chart', '#scan-chart', '#chamber-log-chart'];
 const chartBases = new Map();
 const chartFrames = new Map();
 const chartTooltips = new Map();
@@ -3084,44 +3160,40 @@ function legendEntry(label, color, missing = false) {
 }
 
 /**
- * The rolling defect rate over the two areas a layer is judged from.
+ * The two areas a layer is judged from, layer by layer.
  *
- * Two lanes rather than one axis: the rate is a share of layers and runs to
- * 100%, the areas are shares of the bed and usually sit under a percent, so on
- * a shared scale one or the other would be a flat line on the floor.
+ * A rolling share of flagged layers used to sit above these. It said less than
+ * the areas themselves -- a 40-layer window smears one bad stretch across forty
+ * layers either side -- so it was dropped; the flagged layers are marked on the
+ * timeline and counted in the notice.
  */
 function renderDefectChart() {
   syncMetricCards();
   const surface = canvasContext('#defect-chart');
   const { context, width, height } = surface;
-  const { defect, area, windowSize, eligibleCount } = series();
-  const last = defect.at(-1);
-  el('defect-rate').textContent = last == null ? '--' : percent(last);
+  const { area, eligibleCount } = series();
+  const latest = area.deficit.findLast(value => value != null);
+  el('defect-label').textContent = latest == null ? '--' : percent(latest);
   el('defect-note').textContent = t('quality.note', {
-    eligible: eligibleCount, total: state.layers.length, window: windowSize,
+    eligible: eligibleCount, total: state.layers.length,
   });
   const colors = {
-    rate: cssColor('--accent'),
     deficit: cssColor('--series-deficit'),
     unrenewed: cssColor('--series-unrenewed'),
   };
   // A build where renewal never reported keeps its legend entry, dimmed, so
   // the empty lane reads as "not measured" rather than "measured at zero".
   el('defect-legend').replaceChildren(
-    legendEntry(t('quality.legend_rate'), colors.rate),
     legendEntry(t('fact.deficit'), colors.deficit, !area.deficit.some(value => value != null)),
     legendEntry(t('fact.unrenewed'), colors.unrenewed, !area.unrenewed.some(value => value != null)),
   );
   if (!state.layers.length) { keepChartBase('#defect-chart', surface); return; }
-  const rateAxis = niceTicks(0, seriesHigh(defect), 2, 0.05);
   const areaAxis = niceTicks(0, seriesHigh(area.deficit, area.unrenewed), 3, 0.001);
   const frame = chartFrame(context, width, height, [
-    { axis: rateAxis, format: percentTick(rateAxis), caption: t('quality.lane_rate', { window: windowSize }), weight: 2 },
-    { axis: areaAxis, format: percentTick(areaAxis), caption: t('quality.lane_area'), weight: 3 },
+    { axis: areaAxis, format: percentTick(areaAxis), caption: t('quality.lane_area'), weight: 1 },
   ]);
   drawAxes(context, frame);
-  const [rateLane, areaLane] = frame.lanes;
-  drawLine(context, defect, frame, rateLane, colors.rate);
+  const [areaLane] = frame.lanes;
   drawLine(context, area.deficit, frame, areaLane, colors.deficit);
   drawLine(context, area.unrenewed, frame, areaLane, colors.unrenewed);
   keepChartBase('#defect-chart', surface, frame);
@@ -3252,6 +3324,249 @@ function renderScanChart() {
   keepChartBase('#scan-chart', surface, frame);
 }
 
+// ---------- chamber log ----------
+//
+// The printer's own job log, summarised by the monitor per printer layer: for
+// each chamber channel the lowest, highest and mean reading over the layer,
+// and how many readings that was. It is a second source beside the camera
+// layers, so it is fetched on its own and keyed by printer layer number; the
+// chart draws it on the camera layers' axis so the selection and the tooltip
+// line up with every other chart. A log layer no camera layer exists for yet
+// waits until one does.
+
+const CHAMBER_LOG_POLL_MS = 60000;
+// The log reaches the relay up to a minute behind the printer and the relay is
+// polled once a minute; past this, silence is worth saying out loud.
+const CHAMBER_LOG_STALE_S = 10 * 60;
+const CHAMBER_LOG_CHANNELS = [
+  { key: 'oxygen_pct', label: 'chamber_log.oxygen', unit: '%', color: '--series-oxygen', lane: 'oxygen' },
+  { key: 'chamber_pressure_mbar', label: 'chamber_log.pressure', unit: 'mbar', color: '--series-pressure', lane: 'pressure' },
+  { key: 'chamber_temp_c', label: 'chamber_log.chamber_temp', unit: '°C', color: '--series-chamber-temp', lane: 'chamber_temp' },
+  { key: 'build_plate_temp_c', label: 'chamber_log.plate_temp', unit: '°C', color: '--series-plate-temp', lane: 'plate_temp' },
+  { key: 'chamber_humidity_pct', label: 'chamber_log.humidity', unit: '%', color: '--series-humidity', lane: 'humidity' },
+  { key: 'env_flow_pct', label: 'chamber_log.env_flow', unit: '%', color: '--series-env-flow', lane: 'flow' },
+];
+const CHAMBER_LOG_LANES = [
+  { id: 'oxygen', caption: 'chamber_log.lane_oxygen', minSpan: 0.1 },
+  { id: 'pressure', caption: 'chamber_log.lane_pressure', minSpan: 1 },
+  // Apart: a plate held at 80 °C beside a chamber at 39 °C would flatten both.
+  { id: 'chamber_temp', caption: 'chamber_log.lane_chamber_temp', minSpan: 2 },
+  { id: 'plate_temp', caption: 'chamber_log.lane_plate_temp', minSpan: 2 },
+  { id: 'humidity', caption: 'chamber_log.lane_humidity', minSpan: 1 },
+  { id: 'flow', caption: 'chamber_log.lane_flow', minSpan: 2 },
+];
+// `pending` names the session a request is out for, so a request still out for
+// the previous session does not hold back the first one for the next.
+const chamberLog = { key: null, rows: new Map(), cursor: null, pending: null, failed: false };
+
+function chamberLogKey() {
+  const chosen = currentSelection();
+  return chosen && chosen.session !== null ? select.value : null;
+}
+
+/**
+ * Fetch the session's chamber summaries: all of them on a session change, then
+ * only those stored since the last answer. A failure keeps what is drawn and
+ * says so under the chart; the next tick tries again.
+ */
+async function loadChamberLog(reset = false) {
+  const key = chamberLogKey();
+  if (reset || key !== chamberLog.key) {
+    chamberLog.key = key;
+    chamberLog.rows = new Map();
+    chamberLog.cursor = null;
+    chamberLog.failed = false;
+    renderChamberLogChart();
+  }
+  if (key === null || chamberLog.pending === key) return;
+  const chosen = currentSelection();
+  const parameters = new URLSearchParams({ monitor_instance_id: chosen.monitor, session_id: String(chosen.session) });
+  if (chamberLog.cursor) parameters.set('since', chamberLog.cursor);
+  chamberLog.pending = key;
+  try {
+    const payload = await api(`/api/v1/chamber-layers?${parameters}`, { cache: 'no-store' });
+    if (chamberLog.key !== key) return;
+    for (const row of payload.layers || []) chamberLog.rows.set(row.layer_index, row);
+    chamberLog.cursor = payload.cursor ?? chamberLog.cursor;
+    chamberLog.failed = false;
+  } catch {
+    if (chamberLog.key !== key) return;
+    chamberLog.failed = true;
+  } finally {
+    if (chamberLog.pending === key) chamberLog.pending = null;
+  }
+  renderChamberLogChart();
+}
+
+/** Per camera-layer position, one channel's statistics, or null where the log has none. */
+function chamberLogSeries(key) {
+  return state.layers.map(layer => {
+    const stats = chamberLog.rows.get(layer.index)?.channels?.[key];
+    return stats && Number.isFinite(stats.mean) ? stats : null;
+  });
+}
+
+/** The log row the relay has seen last, as an instant, or null. */
+function chamberLogLatest() {
+  let latest = null;
+  for (const row of chamberLog.rows.values()) {
+    const at = Date.parse(row.last_row_at);
+    if (Number.isFinite(at) && (latest === null || at > latest.at)) latest = { at, row };
+  }
+  return latest;
+}
+
+function chamberLogValue(stats, unit) {
+  if (!stats) return t('chart.tooltip_not_reported');
+  if (stats.min === stats.max) return `${numeric(stats.mean)} ${unit}`;
+  return t('chamber_log.tooltip_value', {
+    mean: numeric(stats.mean), min: numeric(stats.min), max: numeric(stats.max), unit,
+  });
+}
+
+/**
+ * Each layer's lowest-to-highest reading as a shaded band.
+ *
+ * Reduced to the chart's pixel columns first, taking the lowest minimum and the
+ * highest maximum in each, so a spike inside one layer of thousands survives.
+ * A layer with no reading breaks the band; nothing is bridged.
+ */
+function drawBand(context, stats, frame, lane, color) {
+  const columns = Math.max(1, Math.round(frame.plotWidth));
+  const perColumn = Math.max(1, stats.length / columns);
+  const runs = [];
+  let run = [];
+  for (let start = 0; start < stats.length; start += perColumn) {
+    const from = Math.floor(start);
+    const to = Math.min(stats.length, Math.floor(start + perColumn));
+    let low = Infinity;
+    let high = -Infinity;
+    for (let index = from; index < to; index += 1) {
+      const item = stats[index];
+      if (!item) continue;
+      low = Math.min(low, item.min);
+      high = Math.max(high, item.max);
+    }
+    if (low === Infinity) {
+      if (run.length) runs.push(run);
+      run = [];
+      continue;
+    }
+    run.push({ x: xAt(frame, Math.min(stats.length - 1, Math.floor((from + to - 1) / 2))), low, high });
+  }
+  if (run.length) runs.push(run);
+  context.fillStyle = color;
+  context.strokeStyle = color;
+  context.globalAlpha = .22;
+  context.lineWidth = 2;
+  for (const points of runs) {
+    if (points.length === 1) {
+      const [point] = points;
+      context.beginPath();
+      context.moveTo(point.x, laneY(lane, point.low));
+      context.lineTo(point.x, laneY(lane, point.high));
+      context.stroke();
+      continue;
+    }
+    context.beginPath();
+    points.forEach((point, index) => {
+      const y = laneY(lane, point.high);
+      if (index === 0) context.moveTo(point.x, y); else context.lineTo(point.x, y);
+    });
+    for (let index = points.length - 1; index >= 0; index -= 1) {
+      context.lineTo(points[index].x, laneY(lane, points[index].low));
+    }
+    context.closePath();
+    context.fill();
+  }
+  context.globalAlpha = 1;
+}
+
+function renderChamberLogAge() {
+  const age = el('chamber-log-age');
+  const latest = chamberLogLatest();
+  if (!latest) {
+    age.textContent = chamberLog.failed ? t('chamber_log.load_error') : '';
+    age.dataset.state = chamberLog.failed ? 'stale' : 'fresh';
+    return;
+  }
+  // The age matters only while the build runs; an ended build's log simply
+  // ends, and is dated instead.
+  const active = state.sessionStatus?.state === 'active';
+  const seconds = Math.max(0, (Date.now() - latest.at) / 1000);
+  const stale = active && seconds > CHAMBER_LOG_STALE_S;
+  const time = active
+    ? new Date(latest.at).toLocaleTimeString(localeFor(language), { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : new Date(latest.at).toLocaleString(localeFor(language), { dateStyle: 'medium', timeStyle: 'short' });
+  let text = t(stale ? 'chamber_log.stale' : (active ? 'chamber_log.age' : 'chamber_log.last'), { time, age: formatScanDuration(seconds) });
+  if (chamberLog.failed) text = `${text} ${t('chamber_log.load_error')}`;
+  age.textContent = text;
+  age.dataset.state = stale || chamberLog.failed ? 'stale' : 'fresh';
+}
+
+function renderChamberLogChart() {
+  const card = el('chamber-log-card');
+  const current = chamberLog.key !== null && chamberLog.key === chamberLogKey();
+  // A session the log never reached, or a server without the endpoint, shows
+  // no card at all; a refresh failing after rows arrived is said under it.
+  const shown = current && chamberLog.rows.size > 0;
+  card.hidden = !shown;
+  if (!shown) { hideChartTooltip('#chamber-log-chart'); return; }
+  renderChamberLogAge();
+  const latest = chamberLogLatest();
+  const oxygen = latest?.row.channels?.oxygen_pct;
+  const temperature = latest?.row.channels?.chamber_temp_c;
+  el('chamber-log-label').textContent = latest
+    ? t('chamber_log.label', {
+      layer: latest.row.layer_index,
+      oxygen: oxygen ? numeric(oxygen.mean) : t('unknown'),
+      temperature: temperature ? numeric(temperature.mean) : t('unknown'),
+    })
+    : '--';
+  const channels = CHAMBER_LOG_CHANNELS.map(channel => ({
+    ...channel,
+    stats: chamberLogSeries(channel.key),
+    paint: cssColor(channel.color),
+  }));
+  el('chamber-log-legend').replaceChildren(...channels.map(channel => legendEntry(
+    t(channel.label), channel.paint, !channel.stats.some(Boolean),
+  )));
+  const surface = canvasContext('#chamber-log-chart');
+  const { context, width, height } = surface;
+  if (!state.layers.length || !channels.some(channel => channel.stats.some(Boolean))) {
+    keepChartBase('#chamber-log-chart', surface);
+    return;
+  }
+  // A lane none of whose channels the log reported is left out rather than
+  // drawn empty; the legend still lists the channel, dimmed.
+  const lanes = CHAMBER_LOG_LANES.filter(lane => channels.some(channel => (
+    channel.lane === lane.id && channel.stats.some(Boolean)
+  ))).map(lane => {
+    let low = Infinity;
+    let high = -Infinity;
+    for (const channel of channels) {
+      if (channel.lane !== lane.id) continue;
+      for (const item of channel.stats) {
+        if (!item) continue;
+        low = Math.min(low, item.min);
+        high = Math.max(high, item.max);
+      }
+    }
+    const axis = niceTicks(low, high, 2, lane.minSpan);
+    const decimals = tickDecimals(axis.step);
+    return { id: lane.id, axis, format: value => value.toFixed(decimals), caption: t(lane.caption), weight: 1 };
+  });
+  const frame = chartFrame(context, width, height, lanes);
+  drawAxes(context, frame);
+  for (const channel of channels) {
+    const lane = frame.lanes.find(candidate => candidate.id === channel.lane);
+    if (!lane) continue;
+    drawBand(context, channel.stats, frame, lane, channel.paint);
+    drawLine(context, channel.stats.map(item => item?.mean ?? null), frame, lane, channel.paint);
+  }
+  keepChartBase('#chamber-log-chart', surface, frame);
+}
+
 function syncMetricCards() {
   const { argon, curve, scan } = recordedChannels(state.layers);
   el('argon-chart-card').hidden = !argon;
@@ -3278,7 +3593,6 @@ function chartTooltipRows(id, position) {
   const rows = [];
   if (id === '#defect-chart') {
     rows.push(
-      { label: t('quality.legend_rate'), value: tooltipValue(derived.defect[position], percent), color: cssColor('--accent') },
       { label: t('fact.deficit'), value: tooltipValue(derived.area.deficit[position], percent), color: cssColor('--series-deficit') },
       { label: t('fact.unrenewed'), value: tooltipValue(derived.area.unrenewed[position], percent), color: cssColor('--series-unrenewed') },
     );
@@ -3308,6 +3622,16 @@ function chartTooltipRows(id, position) {
       { label: t('scan_chart.planned'), value: tooltipValue(derived.scan.planned[position], formatScanDuration), color: cssColor('--series-scan-planned') },
       { label: t('scan_chart.cycle'), value: tooltipValue(derived.scan.cycle[position], formatScanDuration), color: cssColor('--series-layer-cycle') },
     );
+  } else if (id === '#chamber-log-chart') {
+    const row = chamberLog.rows.get(layer.index);
+    for (const channel of CHAMBER_LOG_CHANNELS) {
+      const stats = row?.channels?.[channel.key];
+      rows.push({
+        label: t(channel.label),
+        value: chamberLogValue(stats && Number.isFinite(stats.mean) ? stats : null, channel.unit),
+        color: cssColor(channel.color),
+      });
+    }
   }
   return {
     title: t('chart.tooltip_layer', { layer: layer.label ?? layer.index }),
@@ -3503,7 +3827,7 @@ window.addEventListener('hashchange', () => { applyHash().catch(error => setNoti
 new ResizeObserver(() => { renderScrubber(); renderNavigator(); }).observe(scrubber);
 
 window.addEventListener('resize', () => {
-  if (state.layers.length) { renderScrubber(); renderFilmstrip(); renderDefectChart(); renderArgonChart(); renderCurveChart(); renderScanChart(); drawChartSelection(); }
+  if (state.layers.length) { renderScrubber(); renderFilmstrip(); renderDefectChart(); renderArgonChart(); renderCurveChart(); renderScanChart(); renderChamberLogChart(); drawChartSelection(); }
   clampPan();
   applyTransform();
 });
@@ -3554,3 +3878,6 @@ loadSessions()
   .finally(() => schedulePoll(POLL_MIN_MS));
 // New sessions appear without a reload too, just on a lazier clock than layers.
 window.setInterval(() => { if (!document.hidden) loadSessions(true).catch(() => {}); }, 60000);
+// The chamber log moves once a printer layer, so a minute is plenty; the age
+// under its chart is redrawn on the same tick so staleness shows while idle.
+window.setInterval(() => { if (!document.hidden) loadChamberLog(); }, CHAMBER_LOG_POLL_MS);
