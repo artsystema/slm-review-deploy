@@ -466,8 +466,11 @@ alarm. While the session is active, the line under the chart turns amber once
 the newest reading is more than ten minutes old.
 
 The chart shares the camera layers' axis, so its selection and hover line up
-with the other charts; a log layer no camera layer exists for yet appears when
-one does. A session the log never reached shows no card.
+with the other charts. The camera analysis falls behind while the printer runs
+short layers (about fifty layers on job 241126), and the log does not wait for
+it: log layers past the newest camera layer run on at the right, shaded behind
+a dashed line and counted as `+N from the log only`; hovering one says
+*printer log only*. A session the log never reached shows no card.
 
 A build that a power loss moved into a new camera folder has one log per
 folder. The monitor follows the current folder's log and reads each of the
