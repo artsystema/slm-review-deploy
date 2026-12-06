@@ -335,7 +335,7 @@ The migration adds a table only and does not backfill or modify publications.
      finer than a rung asks for is left alone, so a short one never crawls.
    - Press and drag along the timeline directly under the image; frames follow
      the finger and the bubble names the layer being passed. While dragging,
-     the pill on the frame says *preview* and the evidence for the layer
+     the selected layer's kicker says *preview* and the evidence for the layer
      landed on loads when the drag stops -- a drag crosses hundreds of layers
      and must not fetch a build's worth of them.
        Supported touch devices provide a light tick as the selected layer changes;
@@ -469,6 +469,12 @@ The chart shares the camera layers' axis, so its selection and hover line up
 with the other charts; a log layer no camera layer exists for yet appears when
 one does. A session the log never reached shows no card.
 
+A build that a power loss moved into a new camera folder has one log per
+folder. The monitor follows the current folder's log and reads each of the
+session's earlier folders' logs once, so the chart covers the whole build. The
+layer the outage cut short is in both logs; the reviewer keeps the summary with
+the later reading, which is the redone layer.
+
 ### Deploying the chamber log
 
 Each step tolerates the next one not being done yet, so do them in this order:
@@ -601,8 +607,11 @@ pixels rather than the layers:
   fast machine and a slow one. Nothing is wrong with the layers either side --
   the time between them is the finding, and the severity strip has no bad layer
   to colour. It is drawn as a break rather than in amber for that reason.
-- The pill on the frame reads `Layer 2354 · 600/600 · +18h 12m` for the
-  selected layer; hovering the figures says what the time is. `captured_at` is the analysis timestamp: the frame's own time on a live
+- Nothing is drawn over the frame, which carries the printer's own text. The
+  selected layer's kicker reads `SELECTED LAYER · 600/600 · +18h 12m`, then
+  what the stage shows when it is not the evidence itself (preview, loading,
+  the number of views in the grid); hovering the figures says what the time
+  is. The status notice sits under the live camera, not in a row of its own. `captured_at` is the analysis timestamp: the frame's own time on a live
   `watch` run, and the replay's on a `batch` one. The manifest now carries
   `run.mode`, so a live build's figure is print time, a replay's is labelled
   `replay`, a session holding both claims neither, and a layer from a monitor

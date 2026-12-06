@@ -441,7 +441,6 @@ final class Application
       </button>
     </header>
     <main class="review-shell">
-      <section id="notice" class="notice" aria-live="polite" data-i18n="notice.loading">Loading committed sessions...</section>
       <section class="selected-grid" aria-label="Live chamber and selected layer" data-i18n-aria="selected.aria">
         <aside id="chamber-live" class="panel chamber-live" aria-label="Live chamber" data-i18n-aria="chamber.title">
           <div class="chamber-live-heading">
@@ -458,6 +457,7 @@ final class Application
             </div>
           </div>
         </aside>
+        <section id="notice" class="notice" aria-live="polite" data-i18n="notice.loading">Loading committed sessions...</section>
         <div id="chamber-lightbox-backdrop" class="chamber-lightbox-backdrop" hidden></div>
         <article class="panel viewer-card">
           <div id="evidence-selector" class="evidence-selector" role="tablist" aria-label="Layer evidence views" data-i18n-aria="evidence.aria"></div>
@@ -479,7 +479,6 @@ final class Application
               <button id="zoom-reset" type="button" aria-label="Reset zoom" data-i18n-aria="view.zoom_reset">1&times;</button>
               <button id="zoom-in" type="button" aria-label="Zoom in" data-i18n-aria="view.zoom_in">+</button>
             </div>
-            <div id="stage-hint" class="stage-hint" aria-hidden="true"><span id="stage-hint-layer" class="stage-hint-layer"></span><span id="stage-hint-meta" class="stage-hint-meta"></span></div>
           </div>
           <!-- The whole build, not the layers this service happens to hold. The
                scrubber below spans what has arrived; this spans what the job
@@ -555,7 +554,7 @@ final class Application
           </div>
         </article>
         <aside class="panel evidence-card">
-          <div class="selected-heading"><div><p class="eyebrow" data-i18n="selected.eyebrow">SELECTED LAYER</p><h1 id="layer-title" data-i18n="selected.none">No layer</h1></div><span id="layer-severity" class="severity-badge severity-unknown" data-i18n="unknown">unknown</span></div>
+          <div class="selected-heading"><div><p class="eyebrow selected-kicker"><span data-i18n="selected.eyebrow">SELECTED LAYER</span><span id="layer-position" class="layer-position"></span><span id="layer-view-note" class="layer-view-note"></span></p><h1 id="layer-title" data-i18n="selected.none">No layer</h1></div><span id="layer-severity" class="severity-badge severity-unknown" data-i18n="unknown">unknown</span></div>
           <p id="analysis-reason" class="analysis-reason" data-i18n="selected.prompt">Select a committed layer to inspect its result.</p>
           <div id="layer-stats" class="layer-stats"></div>
           <dl id="layer-summary"></dl>
