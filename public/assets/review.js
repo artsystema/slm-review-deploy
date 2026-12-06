@@ -139,8 +139,8 @@ const stage = el('stage');
 const viewport = el('stage-viewport');
 const stageImage = el('stage-image');
 const stageEmpty = el('stage-empty');
-const stageHintLayer = el('stage-hint-layer');
-const stageHintMeta = el('stage-hint-meta');
+const layerPosition = el('layer-position');
+const layerViewNote = el('layer-view-note');
 const scrubber = el('scrubber');
 const scrubCanvas = el('scrub-canvas');
 const playhead = el('scrub-playhead');
@@ -1752,16 +1752,16 @@ function renderSelector() {
 }
 
 /**
- * The pill on the image: which layer, and what the stage is showing of it.
+ * What the stage is showing of the selected layer, beside its heading.
  *
- * The layer half is set here; the position-and-elapsed half moves with the
- * playhead and is set by positionPlayhead(). The note is the part that used to
- * be a caption under the frame and still matters -- a preview is a small image
- * shown large, and nobody should read a verdict off it.
+ * Nothing is drawn over the frame: a pill there covered text the printer burns
+ * into the image. The layer number is the card's own heading, the position and
+ * elapsed time sit in its kicker (positionPlayhead()), and this note follows
+ * them -- a preview is a small image shown large, and nobody should read a
+ * verdict off it.
  */
 function setStageHint(layer, noteKey = null, values = {}) {
-  const label = layer ? t('layer', { index: layer.index }) : '';
-  stageHintLayer.textContent = noteKey ? `${label} · ${t(noteKey, values)}` : label;
+  layerViewNote.textContent = layer && noteKey ? t(noteKey, values) : '';
 }
 
 function renderStage() {
@@ -2158,11 +2158,11 @@ function positionPlayhead() {
   const qualifierKey = ELAPSED_QUALIFIER[basis] ?? '';
   const qualifier = qualifierKey ? t(qualifierKey) : '';
   const since = elapsed == null ? '' : ` · ${formatElapsed(elapsed)}${qualifier}`;
-  // Beside the layer number on the image, so the transport row is the
-  // controls alone. The slider's aria-valuetext still spells the layer out for
+  // In the selected layer's kicker, so neither the frame nor the transport row
+  // carries it. The slider's aria-valuetext still spells the layer out for
   // anything reading the page aloud.
-  stageHintMeta.textContent = total ? `${at + 1}/${total}${since}` : '';
-  stageHintMeta.title = elapsed == null ? '' : t(ELAPSED_MEANING[basis]);
+  layerPosition.textContent = total ? `${at + 1}/${total}${since}` : '';
+  layerPosition.title = elapsed == null ? '' : t(ELAPSED_MEANING[basis]);
   scrubber.setAttribute('aria-valuenow', String(total ? at : 0));
   const current = selected();
   scrubber.setAttribute('aria-valuetext', current

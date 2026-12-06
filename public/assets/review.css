@@ -420,9 +420,9 @@ body.chamber-lightbox-active { overflow: hidden; }
    viewer's height instead of the column ending in empty space. */
 .selected-grid {
   display: grid;
-  grid-template-areas: "chamber viewer" "details viewer";
+  grid-template-areas: "chamber viewer" "notice viewer" "details viewer";
   grid-template-columns: minmax(320px, 540px) minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   gap: 10px;
   align-items: stretch;
 }
@@ -431,6 +431,8 @@ body.chamber-lightbox-active { overflow: hidden; }
 .chamber-live { grid-area: chamber; align-self: start; }
 .viewer-card { grid-area: viewer; }
 .evidence-card { grid-area: details; }
+/* Under the camera, not a row of its own across the page. */
+.selected-grid > .notice { grid-area: notice; }
 
 /* ---------- viewer ---------- */
 
@@ -736,43 +738,6 @@ body.chamber-lightbox-active { overflow: hidden; }
 
 .fill-toggle[aria-pressed="true"] { background: var(--panel-2); color: var(--accent); }
 
-.stage-hint {
-  position: absolute;
-  z-index: 1;
-  top: 8px;
-  left: 8px;
-  max-width: calc(100% - 16px);
-  padding: 3px 9px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgb(11 14 19 / 72%);
-  backdrop-filter: blur(4px);
-  color: rgb(255 255 255 / 85%);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  pointer-events: none;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.stage-hint:has(.stage-hint-layer:empty) { display: none; }
-
-/* Position and elapsed: read as numbers, not as the label beside them. The
-   elapsed figure's meaning (print or replay time) is its tooltip, so this half
-   takes the pointer the pill otherwise lets through. */
-.stage-hint-meta {
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
-  letter-spacing: 0;
-  opacity: 0.8;
-  pointer-events: auto;
-  text-transform: none;
-}
-.stage-hint-meta:empty { display: none; }
-.stage-hint-meta::before { content: " · "; }
-
 /* ---------- timeline, directly under the frame it indexes ---------- */
 
 .timeline {
@@ -996,6 +961,17 @@ body.chamber-lightbox-active { overflow: hidden; }
 .evidence-card { display: flex; padding: 12px; flex-direction: column; gap: 12px; }
 
 .selected-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.selected-heading > div { min-width: 0; }
+/* Position, elapsed and what the stage shows, after the kicker as the camera
+   card carries its picture's facts. Numbers, so not spaced like the label. */
+.selected-kicker { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.layer-position,
+.layer-view-note { min-width: 0; overflow: hidden; font-size: 10px; font-variant-numeric: tabular-nums; font-weight: 500; letter-spacing: 0; text-overflow: ellipsis; text-transform: none; }
+.layer-position:empty,
+.layer-view-note:empty { display: none; }
+.layer-position::before,
+.layer-view-note::before { content: "· "; }
+.layer-view-note { color: var(--warn); }
 
 .eyebrow {
   margin-bottom: 5px;
@@ -1461,7 +1437,7 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
   .metrics-grid[data-layout="quality-curve-scan"] { grid-template-areas: "quality" "curve" "scan"; }
   .metrics-grid[data-layout="quality-argon-scan"] { grid-template-areas: "quality" "argon" "scan"; }
   .metrics-grid[data-layout="quality-scan"] { grid-template-areas: "quality" "scan"; }
-  .selected-grid { grid-template-areas: "chamber" "viewer" "details"; grid-template-rows: auto; }
+  .selected-grid { grid-template-areas: "chamber" "notice" "viewer" "details"; grid-template-rows: auto; }
   .chamber-media { max-height: 56vh; }
   .chamber-live.is-lightbox { inset: 2vh 2vw; width: 96vw; height: 96vh; }
   .chamber-live.is-lightbox .chamber-media { max-height: none; }

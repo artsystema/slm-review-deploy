@@ -199,8 +199,19 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.equal(await page.locator('#frame-caption').count(), 0);
       assert.equal(await page.locator('#timeline-count').count(), 0);
       assert.equal(await page.locator('.keyboard-hint').count(), 0);
-      assert.equal(await page.locator('#stage-hint-layer').textContent(), 'Layer 2354');
-      assert.match(await page.locator('#stage-hint-meta').textContent(), /^600\/600 · \+9h 59m/);
+      // Nothing sits over the frame; position and elapsed ride in the
+      // selected layer's kicker, and the notice sits under the camera.
+      assert.equal(await page.locator('#stage-hint').count(), 0);
+      assert.match(await page.locator('#layer-position').textContent(), /^600\/600 · \+9h 59m/);
+      assert.equal(await page.locator('#layer-view-note').textContent(), '');
+      assert.equal(await page.locator('.selected-grid > #notice').count(), 1);
+      if (width > 760) {
+        const camera = await page.locator('#chamber-live').boundingBox();
+        const notice = await page.locator('#notice').boundingBox();
+        const viewer = await page.locator('.viewer-card').boundingBox();
+        assert.ok(notice.y > camera.y + camera.height - 1 && notice.x + notice.width <= viewer.x, 'notice sits under the camera, beside the viewer');
+        assert.ok(Math.abs(camera.y - viewer.y) < 1, 'camera and viewer start level: no notice row above them');
+      }
       assert.deepEqual(
         await page.locator('.transport button').evaluateAll(nodes => nodes.map(node => node.id)),
         ['finding-back', 'step-back', 'play-back', 'play-toggle', 'step-forward', 'finding-forward'],

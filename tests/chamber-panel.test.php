@@ -37,7 +37,8 @@ $evidence = strpos($empty, 'class="panel evidence-card"');
 if (strpos($empty, 'data-stream-url=""') === false
     || $notice === false || $grid === false || $chamber === false
     || $viewer === false || $evidence === false
-    || !($notice < $grid && $grid < $chamber && $chamber < $viewer && $viewer < $evidence)) {
+    // The notice sits under the camera, inside the grid, not in a row above it.
+    || !($grid < $chamber && $chamber < $notice && $notice < $viewer && $viewer < $evidence)) {
     throw new RuntimeException('unconfigured panel is missing or misplaced');
 }
 $url = 'https://live.example.com/chamber/player.html';
