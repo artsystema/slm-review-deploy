@@ -69,10 +69,12 @@ import {
 // 2026-12-07: build-rail hover and playback speed helpers, and their keys;
 // then 4x playback, the curve's bed share and the 3D card's keys (-2);
 // then the 3D preview's geometry helpers and keys (-3). review-3d.js has no
-// imports of its own, so it carries a token only here.
+// imports of its own, so it carries a token only here. Then 3D pan, idle orbit
+// and centring, and the pan and touch-hint keys: review-3d.js and
+// review-i18n.js moved to -4; review-core.js did not change.
 } from './review-core.js?v=20261207-3';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261207-3';
-import { createModelView } from './review-3d.js?v=20261207-3';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261207-4';
+import { createModelView } from './review-3d.js?v=20261207-4';
 import { createDecisionPanel } from './decision-panel.js?v=20261206';
 
 const LANGUAGE_KEY = 'slm-review-language';
@@ -4149,6 +4151,9 @@ const modelLegend = el('model-legend');
 const modelHint = el('model-hint');
 const modelHeading = el('model-card').querySelector('.chart-heading');
 const modelControls = el('model-controls');
+const modelPan = el('model-pan');
+// A finger has no right button, Shift or wheel: its hint names what it has.
+const coarsePointer = window.matchMedia?.('(hover: none) and (pointer: coarse)');
 const model = {
   status: 'absent',
   key: null,
@@ -4314,7 +4319,7 @@ function renderModel() {
     model.uniform ? '' : t('model.nonuniform'),
   ].filter(Boolean).join(' ');
   modelHeading.title = modelCaption.textContent;
-  modelHint.textContent = t('model.hint');
+  modelHint.textContent = t(coarsePointer?.matches ? 'model.hint_touch' : 'model.hint');
   const entries = [
     ...MODEL_RANKS.map(rank => [`model.legend.${rank}`, `--model-${rank.replace('_', '-')}`, '']),
     ['model.legend.current', '--model-ring', ''],
@@ -4333,6 +4338,12 @@ function renderModel() {
 el('model-zoom-in').addEventListener('click', () => model.view?.zoomBy(1.25));
 el('model-zoom-out').addEventListener('click', () => model.view?.zoomBy(1 / 1.25));
 el('model-reset').addEventListener('click', () => model.view?.resetView());
+// Pan mode makes a plain drag (and one finger) move the view; it stays on
+// until pressed again, and a reset recentres without leaving it.
+modelPan.addEventListener('click', () => {
+  if (!model.view) return;
+  modelPan.setAttribute('aria-pressed', String(model.view.setPanMode(!model.view.panMode)));
+});
 
 // ---------- wiring ----------
 
