@@ -23,7 +23,8 @@ column is too narrow for the verdict and the camera side by side (under
 `--side-stack-below`, 576 px -- it depends on the screen's height as well as
 its width, so `review.js` measures it), the selected-layer card spans the page
 under both columns instead. On phones (760 px and under) the cards stack:
-notice, viewer, selected layer with the camera across its top, 3D preview.
+selected layer with the camera across its top (a phone is mostly a glance at
+the machine), notice, viewer, 3D preview.
 The camera is a 4:3 picture with a one-line heading and no frame or margin of
 its own, a hairline dividing it from the verdict: a status pill
 (connecting, live, starting, idle, paused, offline, stale) and the picture
@@ -735,8 +736,9 @@ the monitor reported for every layer below it. It is labelled experimental.
 Its description -- the job's plan, not the part as built; the camera's layer
 taken as the job's; how far it was simplified -- is not printed on the card:
 it is the heading's hover title and is read out with the stage. Over the
-stage, the colour key is a column in the top-left corner, the zoom and reset
-buttons top right, and how to work the view bottom right.
+stage, the colour key is a column in the top-left corner, the pan, zoom and
+reset buttons top right, and how to work the view bottom right (a touch screen
+gets its own wording).
 
 Where it comes from. While a session watches an FTP job folder, the monitor
 reads the loaded job's `Parts_Supports_3mf/` folder on the printer
@@ -767,6 +769,22 @@ What it shows:
 - Drag to turn, Ctrl + wheel or the buttons to zoom, double-click to reset. A
   plain wheel scrolls the page. With the canvas focused, the arrow keys turn
   the view instead of stepping layers.
+- **Pan**: right-drag, middle-drag or Shift + drag moves the view, the model
+  following the pointer; Shift + arrows step it. The pan button (four arrows)
+  makes a plain drag pan, and gives the stage every touch, so one finger pans
+  and two pinch and pan without scrolling the page; it stays on until pressed
+  again. Two fingers also pan out of pan mode where the browser lets them.
+  The point the view turns about stays inside the build's bounding sphere, so
+  the build cannot be pushed off screen. Reset recentres.
+- **Centring**: the view turns about the middle of the parts' footprint, at the
+  height where their outline on screen is balanced top to bottom over a full
+  turn. Aiming at the middle of the bounding box drew a wide build low, its
+  near edge projecting far larger than the top of a narrow part.
+- **Idle orbit**: left alone, the view turns slowly (one turn in two minutes,
+  at most 30 frames a second). Any touch, drag, key, wheel zoom or button stops
+  it until the view has been left for 8 s; a mouse over the stage holds it.
+  It does not run with *reduce motion* set, in a hidden tab or off screen, and
+  the canvas's `data-orbit` says whether it is `running` or `paused`.
 
 States: *not available* until the monitor publishes geometry for the session
 (the page checks again every five minutes while it is open, and likewise after
@@ -785,7 +803,8 @@ the header's shape, and every part's arrays inside the body. A link is
 newest-wins on its `created_at`, so a monitor that rebuilds the preview
 replaces it and a delayed old link does not.
 
-Limits to keep in mind: simplification keeps the shape, not fine features;
+Limits to keep in mind: simplification keeps the shape, not fine features
+(walls thinner than its grid close up), though a closed part stays closed;
 only parts are shown, never supports; and a job whose parts change after the
 session starts keeps the preview it was first given until the monitor
 publishes a newer one.

@@ -73,12 +73,79 @@ void main() {
   }
 }`;
 
-const DEFAULT_VIEW = { azimuth: -0.96, elevation: 0.5, zoom: 1 };
+// The pan is an offset of the point the camera turns about, in mm.
+const DEFAULT_VIEW = { azimuth: -0.96, elevation: 0.5, zoom: 1, panX: 0, panY: 0, panZ: 0 };
+const FIELD_OF_VIEW = 0.62;
+// The camera's distance at zoom 1, in build diagonals.
+const FRAME_DISTANCE = 1.55;
+// Idle, the view turns slowly: one turn in two minutes, drawn at most 30
+// times a second, once nobody has touched it for a while.
+const ORBIT_RATE = (2 * Math.PI) / 120;
+const ORBIT_IDLE_MS = 8000;
+const ORBIT_FRAME_MS = 1000 / 30;
 // Narrowest width-to-height at which the default view still shows the whole
 // build across; a narrower canvas moves the camera back rather than crop it.
 const FIT_ASPECT = 1.2;
 
-export function createModelView(container, { onStatus = () => {} } = {}) {
+/**
+ * The height the view turns about, so the parts sit in the middle of it.
+ *
+ * Looking down on a wide footprint, its near edge projects far larger than
+ * the top of a narrow part, so aiming at the middle of the bounding box
+ * leaves the drawing low in the frame. This is the height at which the
+ * projected outline of the parts is balanced top to bottom, averaged over a
+ * full turn so that an orbit keeps it there. Up to `samples` vertices are
+ * used; the default view's elevation, field of view and distance.
+ */
+export function centreHeight(parts, bounds, { samples = 12000, turns = 8 } = {}) {
+  const { min, max } = bounds;
+  const extent = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) || 100;
+  const total = parts.reduce((sum, part) => sum + part.positions.length / 3, 0);
+  const stride = Math.max(1, Math.ceil(total / samples));
+  const points = new Float64Array(Math.ceil(total / stride) * 3 + 3 * parts.length);
+  let count = 0;
+  for (const { positions, origin, step } of parts) {
+    for (let i = 0; i < positions.length; i += 3 * stride) {
+      for (let axis = 0; axis < 3; axis += 1) points[count + axis] = origin[axis] + positions[i + axis] * step[axis];
+      count += 3;
+    }
+  }
+  const middle = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2];
+  const distance = extent * FRAME_DISTANCE;
+  const [sinE, cosE] = [Math.sin(DEFAULT_VIEW.elevation), Math.cos(DEFAULT_VIEW.elevation)];
+  // Top plus bottom of the outline on screen, summed over the turn: positive
+  // when the drawing sits high.
+  const balance = height => {
+    let sum = 0;
+    for (let turn = 0; turn < turns; turn += 1) {
+      const azimuth = DEFAULT_VIEW.azimuth + (2 * Math.PI * turn) / turns;
+      const [sinA, cosA] = [Math.sin(azimuth), Math.cos(azimuth)];
+      const eye = [middle[0] + distance * cosE * cosA, middle[1] + distance * cosE * sinA, height + distance * sinE];
+      let [low, high] = [Infinity, -Infinity];
+      for (let i = 0; i < count; i += 3) {
+        const [x, y, z] = [points[i] - eye[0], points[i + 1] - eye[1], points[i + 2] - eye[2]];
+        const up = -sinE * cosA * x - sinE * sinA * y + cosE * z;
+        const depth = -(cosE * cosA * x + cosE * sinA * y + sinE * z);
+        const screen = up / depth;
+        if (screen < low) low = screen;
+        if (screen > high) high = screen;
+      }
+      sum += low + high;
+    }
+    return sum;
+  };
+  if (!count) return (min[2] + max[2]) / 2;
+  // Raising the turning point lowers everything on screen, so bisect.
+  let [below, above] = [min[2] - extent / 2, max[2] + extent / 2];
+  for (let i = 0; i < 32; i += 1) {
+    const height = (below + above) / 2;
+    if (balance(height) > 0) below = height;
+    else above = height;
+  }
+  return (below + above) / 2;
+}
+
+export function createModelView(container, { onStatus = () => {}, orbit = true } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'model-canvas';
   canvas.tabIndex = 0;
@@ -101,6 +168,16 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
   const view = { ...DEFAULT_VIEW };
   const pointers = new Map();
   let pinch = null;
+  let panMode = false;
+  let centreZ = null;
+  // Idle orbit: what holds it, and when the view was last touched.
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let lastTouched = -Infinity;
+  let hovering = false;
+  let onScreen = true;
+  let orbitFrame = 0;
+  let orbitTimer = 0;
+  let orbitClock = 0;
 
   function init() {
     gl = canvas.getContext('webgl2', { antialias: true, stencil: true, preserveDrawingBuffer: true });
@@ -175,23 +252,31 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
     if (!frame) frame = requestAnimationFrame(draw);
   }
 
-  function camera(width, height) {
+  function framing(width, height) {
     const { min, max } = geometry.header.bounds;
-    const target = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) * 0.45];
+    const target = [
+      (min[0] + max[0]) / 2 + view.panX,
+      (min[1] + max[1]) / 2 + view.panY,
+      (centreZ ?? (min[2] + max[2]) / 2) + view.panZ,
+    ];
     const extent = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) || 100;
     // The field of view is fixed vertically, so a canvas narrower than this
     // would crop the build at its sides: the camera backs off in proportion
     // instead, keeping the framing a landscape stage gets.
     const aspect = width / Math.max(1, height);
     const narrow = Math.max(1, FIT_ASPECT / aspect);
-    const distance = extent * 1.55 * narrow / view.zoom;
+    return { target, extent, distance: extent * FRAME_DISTANCE * narrow / view.zoom };
+  }
+
+  function camera(width, height) {
+    const { target, extent, distance } = framing(width, height);
     const eye = [
       target[0] + distance * Math.cos(view.elevation) * Math.cos(view.azimuth),
       target[1] + distance * Math.cos(view.elevation) * Math.sin(view.azimuth),
       target[2] + distance * Math.sin(view.elevation),
     ];
     const near = Math.max(0.5, distance - extent * 1.5);
-    return multiply(perspective(0.62, width / Math.max(1, height), near, distance + extent * 2), lookAt(eye, target));
+    return multiply(perspective(FIELD_OF_VIEW, width / Math.max(1, height), near, distance + extent * 2), lookAt(eye, target));
   }
 
   function draw() {
@@ -272,22 +357,36 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
 
   // ---------- interaction ----------
 
+  // A left drag turns the view; the right or middle button, Shift, or pan
+  // mode moves it instead. Two fingers pinch to zoom and pan with their
+  // midpoint, as a map does.
   canvas.addEventListener('pointerdown', event => {
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    canvas.setPointerCapture?.(event.pointerId);
+    const pan = panMode || event.button === 1 || event.button === 2 || event.shiftKey;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, pan });
+    touched();
+    // A pointer the browser has already let go of cannot be captured; the
+    // gesture still works while it stays over the canvas.
+    try { canvas.setPointerCapture?.(event.pointerId); } catch { /* released */ }
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
-      pinch = { distance: Math.hypot(a.x - b.x, a.y - b.y), zoom: view.zoom };
+      pinch = { distance: Math.hypot(a.x - b.x, a.y - b.y), zoom: view.zoom, mid: midpoint(a, b) };
     }
   });
   canvas.addEventListener('pointermove', event => {
     const previous = pointers.get(event.pointerId);
     if (!previous) return;
-    const current = { x: event.clientX, y: event.clientY };
+    const current = { x: event.clientX, y: event.clientY, pan: previous.pan };
     pointers.set(event.pointerId, current);
     if (pinch && pointers.size === 2) {
       const [a, b] = [...pointers.values()];
+      const mid = midpoint(a, b);
+      panView(mid.x - pinch.mid.x, mid.y - pinch.mid.y);
+      pinch.mid = mid;
       setZoom(pinch.zoom * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, pinch.distance));
+      return;
+    }
+    if (current.pan || event.shiftKey) {
+      panView(current.x - previous.x, current.y - previous.y);
       return;
     }
     view.azimuth -= (current.x - previous.x) * 0.008;
@@ -301,7 +400,19 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
   const release_ = event => {
     pointers.delete(event.pointerId);
     if (pointers.size < 2) pinch = null;
+    touched();
   };
+  // A mouse over the view holds the orbit, so what it points at stays put.
+  canvas.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'touch') return;
+    hovering = true;
+    scheduleOrbit();
+  });
+  canvas.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'touch' || !hovering) return;
+    hovering = false;
+    touched();
+  });
   canvas.addEventListener('pointerup', release_);
   canvas.addEventListener('pointercancel', release_);
   // A plain wheel keeps scrolling the page; Ctrl+wheel (and a trackpad pinch,
@@ -309,12 +420,19 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
   canvas.addEventListener('wheel', event => {
     if (!event.ctrlKey) return;
     event.preventDefault();
+    touched();
     setZoom(view.zoom * Math.exp(-event.deltaY * 0.002));
   }, { passive: false });
   canvas.addEventListener('dblclick', () => resetView());
+  // The right button pans, so it opens no menu here; the middle one starts no
+  // autoscroll.
+  canvas.addEventListener('contextmenu', event => event.preventDefault());
+  canvas.addEventListener('mousedown', event => { if (event.button === 1) event.preventDefault(); });
   canvas.addEventListener('keydown', event => {
     const turns = { ArrowLeft: [0.12, 0], ArrowRight: [-0.12, 0], ArrowUp: [0, 0.08], ArrowDown: [0, -0.08] };
-    if (turns[event.key]) {
+    const shifts = { ArrowLeft: [-40, 0], ArrowRight: [40, 0], ArrowUp: [0, -40], ArrowDown: [0, 40] };
+    if (event.shiftKey && shifts[event.key]) panView(...shifts[event.key]);
+    else if (turns[event.key]) {
       view.azimuth += turns[event.key][0];
       view.elevation = Math.max(-0.15, Math.min(1.5, view.elevation + turns[event.key][1]));
     } else if (event.key === '+' || event.key === '=') setZoom(view.zoom * 1.25);
@@ -324,6 +442,7 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
     // The page steps layers on the same keys; while the view has focus they turn it.
     event.preventDefault();
     event.stopPropagation();
+    touched();
     invalidate();
   });
   canvas.addEventListener('webglcontextlost', event => {
@@ -340,9 +459,75 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
       onStatus('ready');
       invalidate();
     }
+    scheduleOrbit();
   });
   const resize = new ResizeObserver(() => invalidate());
   resize.observe(canvas);
+  // Off screen or in a hidden tab, the orbit stops drawing.
+  const visibility = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver(entries => {
+      onScreen = entries[entries.length - 1].isIntersecting;
+      scheduleOrbit();
+    })
+    : null;
+  visibility?.observe(canvas);
+  document.addEventListener('visibilitychange', scheduleOrbit);
+  reducedMotion?.addEventListener?.('change', scheduleOrbit);
+
+  function orbitHeld() {
+    return !orbit || reducedMotion?.matches || document.hidden || !onScreen || hovering || pointers.size > 0
+      || lost || !gl || !geometry || !pyramid || !colors;
+  }
+
+  function showOrbit(running) {
+    const state = running ? 'running' : 'paused';
+    if (canvas.dataset.orbit !== state) canvas.dataset.orbit = state;
+  }
+
+  /** Start the orbit now if nothing holds it, or when the idle wait ends. */
+  function scheduleOrbit() {
+    clearTimeout(orbitTimer);
+    orbitTimer = 0;
+    if (orbitFrame) return;
+    if (orbitHeld()) {
+      showOrbit(false);
+      return;
+    }
+    const wait = lastTouched + ORBIT_IDLE_MS - performance.now();
+    if (wait > 0) {
+      showOrbit(false);
+      orbitTimer = setTimeout(scheduleOrbit, wait);
+      return;
+    }
+    orbitClock = 0;
+    showOrbit(true);
+    orbitFrame = requestAnimationFrame(orbitStep);
+  }
+
+  function orbitStep(now) {
+    orbitFrame = 0;
+    if (orbitHeld() || now - lastTouched < ORBIT_IDLE_MS) {
+      scheduleOrbit();
+      return;
+    }
+    if (!orbitClock) orbitClock = now;
+    else if (now - orbitClock >= ORBIT_FRAME_MS) {
+      // A frame the browser held back (a busy or background tab) does not
+      // jump the turn.
+      view.azimuth -= ORBIT_RATE * Math.min(now - orbitClock, 200) / 1000;
+      orbitClock = now;
+      invalidate();
+    }
+    orbitFrame = requestAnimationFrame(orbitStep);
+  }
+
+  /** A hand on the view: the orbit stops, and waits for it to be idle again. */
+  function touched() {
+    lastTouched = performance.now();
+    cancelAnimationFrame(orbitFrame);
+    orbitFrame = 0;
+    scheduleOrbit();
+  }
 
   function setZoom(zoom) {
     view.zoom = Math.max(0.4, Math.min(12, zoom));
@@ -351,7 +536,39 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
 
   function resetView() {
     Object.assign(view, DEFAULT_VIEW);
+    touched();
     invalidate();
+  }
+
+  /**
+   * Move the view by a drag of dx, dy CSS pixels: the model follows the
+   * pointer, a pixel for a pixel at the depth the camera turns about. That
+   * point stays inside the build's bounding sphere, so the middle of the view
+   * is always on the build: zoomed in, any corner of it can be brought to the
+   * middle; zoomed out, the build cannot be pushed off screen.
+   */
+  function panView(dx, dy) {
+    if (!geometry || (!dx && !dy)) return;
+    const height = Math.max(1, canvas.clientHeight);
+    const { extent, distance } = framing(Math.max(1, canvas.clientWidth), height);
+    const scale = 2 * distance * Math.tan(FIELD_OF_VIEW / 2) / height;
+    const [sinA, cosA] = [Math.sin(view.azimuth), Math.cos(view.azimuth)];
+    const [sinE, cosE] = [Math.sin(view.elevation), Math.cos(view.elevation)];
+    // The screen's right and up, as lookAt builds them from the eye's direction.
+    const right = [-sinA, cosA, 0];
+    const up = [-sinE * cosA, -sinE * sinA, cosE];
+    let offset = [view.panX, view.panY, view.panZ].map((value, axis) => value - right[axis] * dx * scale + up[axis] * dy * scale);
+    const length = Math.hypot(...offset);
+    if (length > extent / 2) offset = offset.map(value => value * extent / 2 / length);
+    [view.panX, view.panY, view.panZ] = offset;
+    invalidate();
+  }
+
+  function setPanMode(on) {
+    panMode = Boolean(on);
+    canvas.classList.toggle('is-pan-mode', panMode);
+    touched();
+    return panMode;
   }
 
   const supported = init();
@@ -361,8 +578,10 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
     canvas,
     setGeometry(next) {
       geometry = next;
+      centreZ = centreHeight(next.parts, next.header.bounds);
       upload();
       invalidate();
+      scheduleOrbit();
     },
     setRanks(next) {
       // Every poll re-derives the ranks; most polls change none of them, and
@@ -372,6 +591,7 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
       pyramid = next;
       uploadRanks();
       invalidate();
+      scheduleOrbit();
     },
     /** The 1-based layer to cut at, its height in mm, and its own rank. */
     setCut(height, rank) {
@@ -383,14 +603,34 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
     setColors(next) {
       colors = next;
       invalidate();
+      scheduleOrbit();
     },
-    zoomBy(factor) { setZoom(view.zoom * factor); },
+    zoomBy(factor) {
+      touched();
+      setZoom(view.zoom * factor);
+    },
+    panBy(dx, dy) {
+      touched();
+      panView(dx, dy);
+    },
+    setPanMode,
+    get panMode() { return panMode; },
     resetView,
     destroy() {
+      orbit = false;
+      cancelAnimationFrame(orbitFrame);
+      clearTimeout(orbitTimer);
       resize.disconnect();
+      visibility?.disconnect();
+      document.removeEventListener('visibilitychange', scheduleOrbit);
+      reducedMotion?.removeEventListener?.('change', scheduleOrbit);
       canvas.remove();
     },
   };
+}
+
+function midpoint(a, b) {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }
 
 function sameBytes(a, b) {

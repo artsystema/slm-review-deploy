@@ -102,7 +102,10 @@ test('chamber and build rail layouts work across widths; chamber access follows 
           assert.ok(stageBox.width <= stageBox.height * 4 / 3 + 2, 'a narrowed stage keeps its shape rather than letterbox');
         }
       } else {
-        assert.ok(viewerBox.y < detailsBox.y && detailsBox.y < modelBox.y, 'phone cards stack: frame, layer with camera, 3D preview');
+        // A phone leads with the machine: the camera and the layer's verdict,
+        // then the counts, the frame, and the 3D preview last.
+        assert.ok(detailsBox.y < noticeBox.y && noticeBox.y < viewerBox.y && viewerBox.y < modelBox.y, 'phone cards stack: layer with camera, notice, frame, 3D preview');
+        assert.ok(chamberBox.y < 140, `the camera is the first thing on a phone: ${chamberBox.y}`);
         const verdictBox = await page.locator('.evidence-main').boundingBox();
         assert.ok(verdictBox.y >= chamberBox.y + chamberBox.height - 1, 'a phone puts the camera across the top, the verdict under it');
         assert.ok(Math.abs(chamberBox.width - (detailsBox.width - 2)) < 1.5, 'the camera spans the card on a phone');
