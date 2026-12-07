@@ -60,9 +60,10 @@ import {
 // 2026-11-25: the layer's scan time added a core helper and translation keys;
 // the time-per-layer chart added scanSeries/quantile and more keys (-2),
 // then skipped planned-0 layers (-3).
-// 2026-12-07: build-rail hover and playback speed helpers, and their keys.
-} from './review-core.js?v=20261207';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261207';
+// 2026-12-07: build-rail hover and playback speed helpers, and their keys;
+// then 4x playback, the curve's bed share and the 3D card's keys (-2).
+} from './review-core.js?v=20261207-2';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261207-2';
 import { createDecisionPanel } from './decision-panel.js?v=20261206';
 
 const LANGUAGE_KEY = 'slm-review-language';
@@ -560,7 +561,6 @@ function setTheme(next, persist = true) {
     renderNavigator();
     renderDefectChart();
     renderArgonChart();
-    renderCurveChart();
     renderScanChart();
   }
   renderChamberLogChart();
@@ -1607,7 +1607,6 @@ function render() {
   renderFilmstrip();
   renderDefectChart();
   renderArgonChart();
-  renderCurveChart();
   renderScanChart();
   renderChamberLogChart();
   renderSelection();
@@ -3102,7 +3101,7 @@ function canvasContext(id) {
 // every keystroke. Keeping the drawn series on an offscreen copy means moving
 // the marker costs one blit rather than replotting a build. The plot frame is
 // kept beside it, because the marker has to land where the series were drawn.
-const CHART_IDS = ['#defect-chart', '#argon-chart', '#curve-chart', '#scan-chart', '#chamber-log-chart'];
+const CHART_IDS = ['#defect-chart', '#argon-chart', '#scan-chart', '#chamber-log-chart'];
 const chartBases = new Map();
 const chartFrames = new Map();
 const chartTooltips = new Map();
@@ -3299,34 +3298,47 @@ function legendEntry(label, color, missing = false) {
  * timeline and counted in the notice.
  */
 function renderDefectChart() {
-  syncMetricCards();
+  // The dark curve has no card of its own: where a build recorded it, it is a
+  // second lane here, as a share of the bed width rather than raw pixels.
+  const { curve: curveRecorded } = syncMetricCards();
   const surface = canvasContext('#defect-chart');
   const { context, width, height } = surface;
-  const { area, eligibleCount } = series();
+  const { area, curve, eligibleCount } = series();
   const latest = area.deficit.findLast(value => value != null);
   el('defect-label').textContent = latest == null ? '--' : percent(latest);
-  el('defect-note').textContent = t('quality.note', {
-    eligible: eligibleCount, total: state.layers.length,
-  });
+  const note = t('quality.note', { eligible: eligibleCount, total: state.layers.length });
+  el('defect-note').textContent = curveRecorded ? `${note} ${t('quality.curve_note')}` : note;
   const colors = {
     deficit: cssColor('--series-deficit'),
     unrenewed: cssColor('--series-unrenewed'),
+    curve: cssColor('--series-curve'),
   };
   // A build where renewal never reported keeps its legend entry, dimmed, so
-  // the empty lane reads as "not measured" rather than "measured at zero".
-  el('defect-legend').replaceChildren(
+  // the empty lane reads as "not measured" rather than "measured at zero". The
+  // same goes for a curve traced before its bed scale was recorded.
+  const legend = [
     legendEntry(t('fact.deficit'), colors.deficit, !area.deficit.some(value => value != null)),
     legendEntry(t('fact.unrenewed'), colors.unrenewed, !area.unrenewed.some(value => value != null)),
-  );
+  ];
+  if (curveRecorded) {
+    legend.push(legendEntry(t('quality.curve'), colors.curve, !curve.plate.some(value => value != null)));
+  }
+  el('defect-legend').replaceChildren(...legend);
   if (!state.layers.length) { keepChartBase('#defect-chart', surface); return; }
   const areaAxis = niceTicks(0, seriesHigh(area.deficit, area.unrenewed), 3, 0.001);
-  const frame = chartFrame(context, width, height, [
-    { axis: areaAxis, format: percentTick(areaAxis), caption: t('quality.lane_area'), weight: 1 },
-  ]);
+  const lanes = [{ axis: areaAxis, format: percentTick(areaAxis), caption: t('quality.lane_area'), weight: curveRecorded ? 2 : 1 }];
+  if (curveRecorded) {
+    // Its own axis: a curve a third of the bed wide would otherwise flatten
+    // deficit areas of a percent or two onto the floor of a shared one.
+    const curveAxis = niceTicks(0, seriesHigh(curve.plate), 2, 0.05);
+    lanes.push({ axis: curveAxis, format: percentTick(curveAxis), caption: t('quality.lane_curve'), weight: 1 });
+  }
+  const frame = chartFrame(context, width, height, lanes);
   drawAxes(context, frame);
-  const [areaLane] = frame.lanes;
+  const [areaLane, curveLane] = frame.lanes;
   drawLine(context, area.deficit, frame, areaLane, colors.deficit);
   drawLine(context, area.unrenewed, frame, areaLane, colors.unrenewed);
+  if (curveLane) drawLine(context, curve.plate, frame, curveLane, colors.curve);
   keepChartBase('#defect-chart', surface, frame);
 }
 
@@ -3367,40 +3379,6 @@ function renderArgonChart() {
     drawLine(context, points, frame, frame.lanes[0], channelColors[(channel - 1) % channelColors.length], true);
   }
   keepChartBase('#argon-chart', surface, frame);
-}
-
-function renderCurveChart() {
-  const availability = syncMetricCards();
-  if (!availability.curve) return;
-  const surface = canvasContext('#curve-chart');
-  const { context, width, height } = surface;
-  const values = series().curve;
-  const colors = {
-    length: cssColor('--series-curve-length'),
-    span: cssColor('--series-curve-span'),
-    severity: cssColor('--series-curve-severity'),
-  };
-  const available = values.length.some(value => value != null)
-    || values.span.some(value => value != null)
-    || values.severity.some(value => value != null);
-  el('curve-label').textContent = available ? t('curve_chart.available') : t('curve_chart.unavailable');
-  el('curve-legend').replaceChildren(
-    legendEntry(t('curve_chart.length'), colors.length, !values.length.some(value => value != null)),
-    legendEntry(t('curve_chart.span'), colors.span, !values.span.some(value => value != null)),
-    legendEntry(t('curve_chart.severity'), colors.severity, !values.severity.some(value => value != null)),
-  );
-  if (!state.layers.length || !available) { keepChartBase('#curve-chart', surface); return; }
-  const geometryAxis = niceTicks(0, seriesHigh(values.length, values.span), 4, 100);
-  const severityAxis = { min: 0, max: 3, step: 1, ticks: [0, 1, 2, 3] };
-  const frame = chartFrame(context, width, height, [
-    { axis: geometryAxis, format: value => `${Math.round(value)}`, caption: t('curve_chart.lane_geometry'), weight: 3 },
-    { axis: severityAxis, format: value => t(`curve_chart.severity_${Math.round(value)}`), caption: t('curve_chart.lane_severity'), weight: 2 },
-  ]);
-  drawAxes(context, frame);
-  drawLine(context, values.length, frame, frame.lanes[0], colors.length);
-  drawLine(context, values.span, frame, frame.lanes[0], colors.span);
-  drawLine(context, values.severity, frame, frame.lanes[1], colors.severity);
-  keepChartBase('#curve-chart', surface, frame);
 }
 
 /**
@@ -3770,12 +3748,12 @@ function renderChamberLogChart() {
 function syncMetricCards() {
   const { argon, curve, scan } = recordedChannels(state.layers);
   el('argon-chart-card').hidden = !argon;
-  el('curve-chart-card').hidden = !curve;
   el('scan-chart-card').hidden = !scan;
   const argonPanel = document.querySelector('.argon-panel');
   if (argonPanel) argonPanel.hidden = !argon;
-  // Named after the cards shown, in this order; review.css places each set.
-  const shown = ['quality', curve && 'curve', argon && 'argon', scan && 'scan'].filter(Boolean);
+  // Named after the chart cards shown, in this order; review.css stacks them
+  // beside the 3D card, which is always there.
+  const shown = ['quality', argon && 'argon', scan && 'scan'].filter(Boolean);
   el('metrics-grid').dataset.layout = shown.length === 1 ? 'quality-only' : shown.join('-');
   return { argon, curve, scan };
 }
@@ -3797,6 +3775,27 @@ function chartTooltipRows(id, position) {
       { label: t('fact.deficit'), value: tooltipValue(derived.area.deficit[position], percent), color: cssColor('--series-deficit') },
       { label: t('fact.unrenewed'), value: tooltipValue(derived.area.unrenewed[position], percent), color: cssColor('--series-unrenewed') },
     );
+    // Only when the chart drew the curve lane: the frame knows without a
+    // second pass over the build on every pointer move.
+    if ((chartFrames.get('#defect-chart')?.lanes.length ?? 0) > 1) {
+      const share = derived.curve.plate[position];
+      const length = derived.curve.length[position];
+      const severity = derived.curve.severity[position];
+      rows.push(
+        {
+          label: t('quality.curve_label'),
+          value: share != null
+            ? t('quality.curve_value', { share: percent(share), px: Math.round(length) })
+            : length != null ? t('quality.curve_unscaled', { px: Math.round(length) }) : t('chart.tooltip_not_reported'),
+          color: cssColor('--series-curve'),
+        },
+        {
+          label: t('quality.curve_rule'),
+          value: tooltipValue(severity, value => valueLabel(['none', 'info', 'warning', 'critical'][Math.max(0, Math.min(3, Math.round(value)))])),
+          color: cssColor('--series-curve'),
+        },
+      );
+    }
   } else if (id === '#argon-chart') {
     for (const channel of [...derived.argon.keys()].sort((left, right) => left - right)) {
       const value = derived.argon.get(channel)?.[position];
@@ -3806,17 +3805,6 @@ function chartTooltipRows(id, position) {
         color: channelColors[(channel - 1) % channelColors.length],
       });
     }
-  } else if (id === '#curve-chart') {
-    const severity = derived.curve.severity[position];
-    rows.push(
-      { label: t('curve_chart.length'), value: tooltipValue(derived.curve.length[position], value => `${Math.round(value)} px`), color: cssColor('--series-curve-length') },
-      { label: t('curve_chart.span'), value: tooltipValue(derived.curve.span[position], value => `${Math.round(value)} px`), color: cssColor('--series-curve-span') },
-      {
-        label: t('curve_chart.severity'),
-        value: tooltipValue(severity, value => valueLabel(['none', 'info', 'warning', 'critical'][Math.max(0, Math.min(3, Math.round(value)))])),
-        color: cssColor('--series-curve-severity'),
-      },
-    );
   } else if (id === '#scan-chart') {
     rows.push(
       { label: t('scan_chart.measured'), value: tooltipValue(derived.scan.measured[position], formatScanDuration), color: cssColor('--series-scan-measured') },
@@ -3933,6 +3921,18 @@ function wireChartTooltip(id) {
     held.activePointer = null;
     hideChartTooltip(id);
   });
+  // A click picks the layer under the pointer for the main view, as the
+  // filmstrip does. The chamber log's printer-only stretch past the last
+  // camera layer has no images to show, so a click there changes nothing.
+  canvas.addEventListener('click', event => {
+    const frame = chartFrames.get(id);
+    const count = frame?.count ?? state.layers.length;
+    if (!frame || !count) return;
+    const bounds = canvas.getBoundingClientRect();
+    const position = chartLayerPosition(event.clientX - bounds.left, frame.left, frame.plotWidth, count);
+    const layer = state.layers[position];
+    if (layer) activateLayer(layer);
+  });
 }
 
 /**
@@ -4019,7 +4019,7 @@ window.addEventListener('hashchange', () => { applyHash().catch(error => setNoti
 new ResizeObserver(() => { renderScrubber(); renderNavigator(); }).observe(scrubber);
 
 window.addEventListener('resize', () => {
-  if (state.layers.length) { renderScrubber(); renderFilmstrip(); renderDefectChart(); renderArgonChart(); renderCurveChart(); renderScanChart(); }
+  if (state.layers.length) { renderScrubber(); renderFilmstrip(); renderDefectChart(); renderArgonChart(); renderScanChart(); }
   renderChamberLogChart();
   drawChartSelection();
   clampPan();

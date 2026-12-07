@@ -90,7 +90,8 @@ paths are examples only; substitute the cPanel account's actual home path.
    `migrations/009_layer_summary_renewal.sql`, then
    `migrations/010_layer_summary_dark_curve.sql`, then
    `migrations/011_layer_summary_scan_time.sql`, then
-   `migrations/012_chamber_layers.sql`,
+   `migrations/012_chamber_layers.sql`, then
+   `migrations/013_layer_summary_curve_scale.sql`,
    with phpMyAdmin into the new database.
    Later migrations are required when upgrading an existing install:
    002 adds the index behind the build-ordered timeline, 003 records which
@@ -117,6 +118,12 @@ paths are examples only; substitute the cPanel account's actual home path.
    both the timeline request and every ingest fail on the missing columns.
    Older rows are backfilled from their manifests the same way; layers
    published before the monitor measured scan times stay *not recorded*.
+   Import 013 before deploying the code that reads it: it adds the dark-curve
+   detector's analysed bed area, the scale behind the defect chart's curve
+   lane, and without it both the timeline request and every ingest fail on
+   the missing column. Older rows are backfilled from their manifests in the
+   same bounded batches (summary version 5); a manifest without the area
+   leaves the curve lane empty for that layer rather than guessing a scale.
 
    **Deploy this service before the monitor that sends `run.mode`.** The
    validator accepts the field as optional, so a reviewer updated first is happy
@@ -178,21 +185,36 @@ verbatim evidence sent by the monitor. The selected layer keeps operational
 facts visible while processor, rules, profile, and monitor-build provenance is
 available under the collapsed **Technical details** section.
 
-Dark-curve observed length, span, and versioned rule severity have their own
-card below Defect area. Argon occupies the second desktop column; the open
-lower-right cell is reserved without drawing an empty placeholder. A Curve or
-Argon card is hidden when that session never recorded the corresponding data.
+Below the printer log, the **3D preview** card takes the left half of the
+screen and the build charts -- Defect area, Argon channels, Time per layer --
+stack in the right half; below 980 px they form one column, 3D card first. The
+3D card is a labelled placeholder until job geometry is published to this site
+(see `docs/research-log.md`, 2026-12-07). An Argon or Time card is hidden when
+that session never recorded the corresponding data.
+
+The dark curve has no card of its own. Where a build traced one, the Defect
+area chart gains a second lane: the curve's centerline length as a share of
+the bed width, `skeleton_pixels / sqrt(roi_context_pixels)`. Both are in the
+detector's working pixels, and the square root of the analysed bed area is the
+bed's edge in those pixels, so 100% is a curve as long as the bed is wide. The
+camera views the bed at an angle, so the share reads up to about 10% high or
+low depending on where the curve lies; it is a scale for comparing layers, not
+a measurement in millimetres. The lane has its own axis, so the defect areas
+are not flattened under it, and the hover gives the share, the raw pixels and
+the curve rule's result. A layer whose manifest has no bed area shows no share.
 The selected-layer facts repeat curve measurements so the chart cursor and
 evidence image can be checked together. All stats stay on one row and stored
-warning/critical states are colour coded. The curve keeps its own axes; pixel
-geometry is never plotted against the defect percentage scale.
+warning/critical states are colour coded.
 
 All three build charts expose exact per-layer details without interpolating
 between samples. Hover with a mouse, or press and drag horizontally with a
 finger, to see the nearest stored layer, its analysis state and every series
 value plotted by that chart. A touch tooltip remains visible after release so
 the finger does not cover the values; tapping elsewhere dismisses it. Vertical
-touch scrolling remains available over the charts.
+touch scrolling remains available over the charts. A click on any chart
+selects the layer under the pointer in the main view, as the filmstrip does,
+without scrolling the page; the printer log's stretch past the last camera
+layer has no images, so a click there selects nothing.
 
 ## Deleting an ended remote session
 
@@ -325,7 +347,7 @@ The migration adds a table only and does not backfill or modify publications.
      is no build left in its direction, and playing stops following the live end
      rather than fighting the poll for the selection. The pill to the right of
      the transport sets the pace: 1× is one layer every 160 ms, 0.5× half that,
-     2× double; a press steps round them, a build already playing changes pace
+     2× double and 4× a layer every 40 ms; a press steps round them, a build already playing changes pace
      in place, and the choice is kept for the next visit. On a phone the pill
      sits in the transport's row and wraps under it on the narrowest screens.
    - Hover the timeline, or the build rail above it, with a mouse: the bubble
@@ -339,7 +361,8 @@ The migration adds a table only and does not backfill or modify publications.
      timeline never scrolls the page: the view tabs above the frame scroll
      sideways to the held view and leave the page where it is.
    - Pinch the timeline to zoom, or wheel over it on a desktop. The navigator
-     rail below keeps showing the whole build; drag its middle to pan and its
+     rail below (24 px on a desktop, taller on a phone for a thumb) keeps
+     showing the whole build; drag its middle to pan and its
      ends to resize. Press `0` or double-tap to fit the build again.
    - Press on the timeline and drag *away* from it. A build of thousands puts
      about ten layers under every pixel, so the drag gears down the further the
@@ -568,8 +591,8 @@ pixels rather than the layers:
   before the monitor sent them stay *not recorded*. The monitor also writes it
   into the bar burned onto each image, after the date
   (`... | 2026-11-25 12:53 +0200 | scan ~8m 46s (plan 8m 32s)`).
-- **Time per layer** is the fourth build chart, beside dark curve when argon
-  is shown. It plots, in minutes per layer, the measured scan, the job file's
+- **Time per layer** is the last build chart in the right-hand column. It
+  plots, in minutes per layer, the measured scan, the job file's
   planned scan (dashed), and the layer cycle: the time between consecutive
   layers' captures, drawn only on a live watch (`run_mode` `watch`) and only
   between consecutive layer numbers. The cycle therefore also covers layers

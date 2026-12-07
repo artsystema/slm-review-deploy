@@ -27,6 +27,7 @@ import {
   buildRailHover,
   chartLayerPosition,
   clampWindow,
+  curvePlateShare,
   curveSeries,
   decimate,
   defectRateSeries,
@@ -153,15 +154,32 @@ describe('argonSeries', () => {
 describe('curveSeries', () => {
   it('aligns curve measurements and preserves missing as gaps', () => {
     const layers = [
-      layer({ analysis: { dark_curve: { skeleton_pixels: 224, span_px: 181, severity: 2 } } }),
-      layer({ analysis: { dark_curve: { skeleton_pixels: null, span_px: null, severity: 3 } } }),
+      layer({ analysis: { dark_curve: { skeleton_pixels: 224, span_px: 181, severity: 2, roi_context_pixels: 40000 } } }),
+      layer({ analysis: { dark_curve: { skeleton_pixels: null, span_px: null, severity: 3, roi_context_pixels: 40000 } } }),
       layer(),
     ];
     assert.deepEqual(curveSeries(layers), {
+      plate: [1.12, null, null],
       length: [224, null, null],
       span: [181, null, null],
       severity: [2, 3, null],
     });
+  });
+});
+
+describe('curvePlateShare', () => {
+  it('measures a curve against the plate edge in the same working pixels', () => {
+    // The commissioned rig: about 699,545 px of analysed plate, an edge of ~836 px.
+    assert.ok(Math.abs(curvePlateShare(268, 699545) - 0.3204) < 1e-4);
+    assert.equal(curvePlateShare(100, 10000), 1);
+  });
+
+  it('keeps a traced zero as zero, and an unknown scale or length as no value', () => {
+    assert.equal(curvePlateShare(0, 699545), 0);
+    for (const [length, area] of [[268, null], [268, undefined], [268, 0], [268, -1], [268, NaN], [268, '699545'],
+      [null, 699545], [-3, 699545], [Infinity, 699545]]) {
+      assert.equal(curvePlateShare(length, area), null, `${length} over ${area}`);
+    }
   });
 });
 
@@ -862,15 +880,18 @@ describe('the build behind the layers', () => {
 });
 
 describe('playback speed', () => {
-  it('runs from half the original pace up to double, then round again', () => {
-    assert.deepEqual([...PLAY_SPEEDS], [0.5, 1, 2]);
+  it('runs from half the original pace up to four times, then round again', () => {
+    assert.deepEqual([...PLAY_SPEEDS], [0.5, 1, 2, 4]);
     assert.equal(nextPlaySpeed(1), 2);
-    assert.equal(nextPlaySpeed(2), 0.5);
+    assert.equal(nextPlaySpeed(2), 4);
+    assert.equal(nextPlaySpeed(4), 0.5);
     assert.equal(nextPlaySpeed(0.5), 1);
   });
 
   it('falls back to the original pace for anything it did not offer', () => {
     assert.equal(normalizePlaySpeed('0.5'), 0.5);
+    assert.equal(normalizePlaySpeed('4'), 4);
+    assert.equal(normalizePlaySpeed(8), 1);
     assert.equal(normalizePlaySpeed(null), 1);
     assert.equal(normalizePlaySpeed('fast'), 1);
     assert.equal(normalizePlaySpeed(0.25), 1);

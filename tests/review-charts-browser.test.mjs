@@ -45,6 +45,8 @@ const layers = Array.from({ length: 600 }, (_, position) => {
         skeleton_pixels: flagged ? 180 + (position % 20) : 0,
         span_px: flagged ? 150 + (position % 12) : 0,
         severity: flagged ? 2 : 0,
+        // The commissioned rig's analysed bed: an edge of ~836 working px.
+        roi_context_pixels: 699545,
       },
       reason: flagged ? 'deficit 0.60% at or above 0.40%' : 'deficit 0.03% below 2.00%',
       metrics: renewal ? {
@@ -202,7 +204,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       });
       assert.deepEqual(reasonBorders, ['1px', '1px'], 'the reason box has an even border, no accent bar');
 
-      assert.deepEqual(await page.locator('#defect-legend span').allTextContents(), ['Deficit area', 'Unrenewed'], 'no rolling defect rate');
+      assert.deepEqual(await page.locator('#defect-legend span').allTextContents(), ['Deficit area', 'Unrenewed', 'Dark curve · % of bed width'], 'no rolling defect rate');
       assert.equal(await page.locator('#defect-label').textContent(), '0.04%', 'the headline is the latest deficit area');
 
       // The frame's position rides in the pill on the image; the row under the
@@ -240,26 +242,35 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       }
       assert.ok(speedPill.x + speedPill.width <= foot.x + foot.width, 'speed pill stays inside the row');
       assert.ok((await page.locator('#play-toggle').boundingBox()).width >= 36, 'transport targets are at least 36 px');
-      assert.deepEqual(await page.locator('#curve-legend span').allTextContents(), ['Observed length', 'Span', 'Rule severity']);
-      assert.equal(await page.locator('.quality-chart-card #curve-chart').count(), 0, 'curve chart is not nested in rolling quality');
-      assert.equal(await page.locator('.metrics-grid > .curve-chart-card').count(), 1, 'curve chart has its own card');
-      assert.equal(await page.locator('#curve-chart-card').isVisible(), true);
+      // The dark curve has no card of its own: it is the defect chart's second
+      // lane, as a share of the bed width, beside a 3D card that is not fed yet.
+      assert.equal(await page.locator('#curve-chart, #curve-chart-card').count(), 0, 'the curve card is gone');
+      assert.deepEqual(await page.locator('#defect-legend span').allTextContents(), ['Deficit area', 'Unrenewed', 'Dark curve · % of bed width']);
+      assert.equal(await page.locator('#defect-legend span.is-missing').count(), 0, 'a scaled curve is not marked missing');
+      assert.match(await page.locator('#defect-note').textContent(), /Dark curve: the traced centerline/);
+      assert.equal(await page.locator('#model-card').isVisible(), true);
+      assert.equal(await page.locator('#model-label').textContent(), 'not available');
+      assert.match(await page.locator('#model-card .model-empty').textContent(), /not published to this site yet/);
       assert.equal(await page.locator('#argon-chart-card').isVisible(), true);
       assert.equal(await page.locator('#scan-chart-card').isVisible(), true);
-      assert.equal(await page.locator('#metrics-grid').getAttribute('data-layout'), 'quality-curve-argon-scan');
+      assert.equal(await page.locator('#metrics-grid').getAttribute('data-layout'), 'quality-argon-scan');
       assert.deepEqual(await page.locator('#scan-legend span').allTextContents(), ['Measured scan', 'Planned scan', 'Layer cycle']);
       assert.equal(await page.locator('#scan-label').textContent(), '≈ 8m 46s', 'the label skips the newest layer, planned at 0 s');
+      const navigatorBox = await page.locator('#navigator').boundingBox();
+      if (navigatorBox) assert.equal(Math.round(navigatorBox.height), width > 760 ? 24 : 48, 'navigator is slim on a desktop, thumb-sized on a phone');
       const defect = await page.locator('#defect-chart').boundingBox();
       const argon = await page.locator('#argon-chart').boundingBox();
-      const curve = await page.locator('#curve-chart').boundingBox();
       const scan = await page.locator('#scan-chart').boundingBox();
+      const modelCard = await page.locator('#model-card').boundingBox();
+      const scanCard = await page.locator('#scan-chart-card').boundingBox();
+      const grid = await page.locator('#metrics-grid').boundingBox();
       const chamberLog = await page.locator('#chamber-log-chart').boundingBox();
       // The printer log: its own full-width card above the metric grid, one
       // legend entry per drawn chamber channel, env. flow marked as never
       // reported, and humidity not drawn at all though the log has it.
       assert.equal(await page.locator('#chamber-log-card').isVisible(), true);
       assert.ok(chamberLog.y + chamberLog.height < defect.y, 'the chamber log sits above the metric cards');
-      assert.ok(chamberLog.height > defect.height * 1.5, 'four lanes get a taller canvas');
+      assert.ok(chamberLog.height > argon.height * 1.5, 'four lanes get a taller canvas');
       assert.deepEqual(await page.locator('#chamber-log-legend span').allTextContents(),
         ['Oxygen', 'Chamber pressure', 'Chamber temperature', 'Build plate temperature', 'Env. flow']);
       assert.deepEqual(await page.locator('#chamber-log-legend span.is-missing').allTextContents(), ['Env. flow']);
@@ -267,18 +278,25 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.match(await page.locator('#chamber-log-age').textContent(), /^Last log reading .*2026.*\.$/, 'an ended build is dated, not aged');
       assert.equal(await page.locator('#chamber-log-age').getAttribute('data-state'), 'fresh');
       assert.deepEqual(chamberQueries[0], { monitor_instance_id: monitor, session_id: '4' });
-      if (width > 760) {
-        assert.ok(Math.abs(curve.y - scan.y) < 1, 'curve and time charts share the second desktop row');
-        assert.ok(Math.abs(scan.x - argon.x) < 1, 'the time chart sits under argon');
-        assert.ok(Math.abs(scan.height - curve.height) < 1, 'curve and time canvases are the same height');
-        assert.ok(Math.abs(defect.y - argon.y) < 1, `chart canvases start level: ${defect.y} vs ${argon.y}`);
-        assert.ok(Math.abs(defect.height - argon.height) < 1, 'chart canvases are the same height');
-        assert.ok(Math.abs(defect.x - curve.x) < 1, 'rolling and curve cards form the first desktop column');
-        assert.ok(curve.y > defect.y + defect.height, 'curve card sits below rolling quality');
-        assert.ok(argon.x > defect.x + defect.width, 'argon occupies the second desktop column');
+      if (width > 980) {
+        // The 3D card is the left half at the charts' full height; the three
+        // charts stack in the right half.
+        assert.ok(Math.abs(modelCard.x - grid.x) < 1, '3D card on the left');
+        assert.ok(Math.abs(modelCard.width - (grid.width - 10) / 2) < 2, `3D card is half the grid at ${width} px`);
+        assert.ok(defect.x > modelCard.x + modelCard.width, 'charts sit right of the 3D card');
+        assert.ok(Math.abs(defect.x - argon.x) < 1 && Math.abs(argon.x - scan.x) < 1, 'charts share the right column');
+        assert.ok(argon.y > defect.y + defect.height && scan.y > argon.y + argon.height, 'charts stack top to bottom');
+        assert.ok(Math.abs((modelCard.y + modelCard.height) - (scanCard.y + scanCard.height)) < 2, '3D card spans the charts');
+        assert.ok(defect.height > argon.height + 30, 'the defect chart is taller for its curve lane');
+        assert.ok(Math.abs(argon.height - scan.height) < 1, 'argon and time canvases are the same height');
+      } else {
+        // One column: the 3D card first, then the charts in order.
+        assert.ok(modelCard.y + modelCard.height < defect.y, '3D card above the charts');
+        assert.ok(defect.y < argon.y && argon.y < scan.y, 'charts in source order');
+        assert.ok(Math.abs(modelCard.width - grid.width) < 2, '3D card takes the full width');
       }
       // Something was drawn in the gutter (tick labels) and along the bottom (layer numbers).
-      const inked = await page.evaluate(() => ['#defect-chart', '#argon-chart', '#curve-chart', '#scan-chart', '#chamber-log-chart'].map(id => {
+      const inked = await page.evaluate(() => ['#defect-chart', '#argon-chart', '#scan-chart', '#chamber-log-chart'].map(id => {
         const canvas = document.querySelector(id);
         const ratio = window.devicePixelRatio || 1;
         const context = canvas.getContext('2d');
@@ -287,39 +305,60 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
         const any = data => data.some((value, index) => index % 4 === 3 && value > 0);
         return [any(gutter), any(floor)];
       }));
-      assert.deepEqual(inked, [[true, true], [true, true], [true, true], [true, true], [true, true]], 'all charts carry axis labels');
-      await page.mouse.move(defect.x + defect.width * 0.55, defect.y + defect.height * 0.45);
+      assert.deepEqual(inked, [[true, true], [true, true], [true, true], [true, true]], 'all charts carry axis labels');
+      // Hover and click need the chart on screen; a phone stacks it below the 3D card.
+      const onScreen = async id => {
+        await page.locator(id).scrollIntoViewIfNeeded();
+        return page.locator(id).boundingBox();
+      };
+      let box = await onScreen('#defect-chart');
+      await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.45);
       await page.locator('#defect-chart-tooltip:not([hidden])').waitFor();
-      assert.match(await page.locator('#defect-chart-tooltip').textContent(), /Layer \d+.*Deficit area.*Unrenewed/s);
-      assert.doesNotMatch(await page.locator('#defect-chart-tooltip').textContent(), /Defect rate/);
-      await page.mouse.move(argon.x + argon.width * 0.55, argon.y + argon.height * 0.45);
+      const defectTip = await page.locator('#defect-chart-tooltip').textContent();
+      assert.match(defectTip, /Layer \d+.*Deficit area.*Unrenewed.*Dark curve.*% of bed width · \d+ px.*Curve rule/s);
+      assert.doesNotMatch(defectTip, /Defect rate/);
+      box = await onScreen('#argon-chart');
+      await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.45);
       await page.locator('#argon-chart-tooltip:not([hidden])').waitFor();
       assert.match(await page.locator('#argon-chart-tooltip').textContent(), /Layer \d+.*CH 1.*CH 2/s);
-      await page.mouse.move(curve.x + curve.width * 0.55, curve.y + curve.height * 0.45);
-      await page.locator('#curve-chart-tooltip:not([hidden])').waitFor();
-      assert.match(await page.locator('#curve-chart-tooltip').textContent(), /Layer \d+.*Observed length.*Span.*Rule severity/s);
-      await page.mouse.move(scan.x + scan.width - 2, scan.y + scan.height * 0.45);
+      box = await onScreen('#scan-chart');
+      await page.mouse.move(box.x + box.width - 2, box.y + box.height * 0.45);
       await page.locator('#scan-chart-tooltip', { hasText: 'Layer 2354' }).waitFor();
       assert.match(await page.locator('#scan-chart-tooltip').textContent(), /Measured scan.*26s.*Planned scan.*0s.*Layer cycle.*1m/s, 'a skipped layer still reports its values on hover');
-      await page.mouse.move(scan.x + 1, scan.y + scan.height * 0.45);
+      await page.mouse.move(box.x + 1, box.y + box.height * 0.45);
       await page.locator('#scan-chart-tooltip', { hasText: 'Layer 1755' }).waitFor();
       assert.match(await page.locator('#scan-chart-tooltip').textContent(), /Measured scan.*not reported.*Layer cycle.*not reported/s, 'the first layer has no cycle and no scan');
-      await page.mouse.move(curve.x + curve.width * 0.55, curve.y + curve.height * 0.45);
-      await page.locator('#curve-chart-tooltip:not([hidden])').waitFor();
+      box = await onScreen('#defect-chart');
+      await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.45);
+      await page.locator('#defect-chart-tooltip:not([hidden])').waitFor();
       await page.evaluate(() => window.dispatchEvent(new Event('resize')));
-      await page.locator('#curve-chart-tooltip:not([hidden])').waitFor();
-      assert.match(await page.locator('#curve-chart-tooltip').textContent(), /Observed length.*Rule severity/s, 'tooltip survives a live redraw');
+      await page.locator('#defect-chart-tooltip:not([hidden])').waitFor();
+      assert.match(await page.locator('#defect-chart-tooltip').textContent(), /Dark curve.*Curve rule/s, 'tooltip survives a live redraw');
       if (width === 390) {
         await page.mouse.move(1, 1);
-        await page.locator('#curve-chart').dispatchEvent('pointerdown', {
-          pointerId: 17, pointerType: 'touch', clientX: curve.x + curve.width * 0.6, clientY: curve.y + curve.height * 0.5,
+        await page.locator('#defect-chart').dispatchEvent('pointerdown', {
+          pointerId: 17, pointerType: 'touch', clientX: box.x + box.width * 0.6, clientY: box.y + box.height * 0.5,
         });
-        await page.locator('#curve-chart').dispatchEvent('pointerup', {
-          pointerId: 17, pointerType: 'touch', clientX: curve.x + curve.width * 0.6, clientY: curve.y + curve.height * 0.5,
+        await page.locator('#defect-chart').dispatchEvent('pointerup', {
+          pointerId: 17, pointerType: 'touch', clientX: box.x + box.width * 0.6, clientY: box.y + box.height * 0.5,
         });
-        await page.locator('#curve-chart-tooltip:not([hidden])').waitFor();
-        assert.match(await page.locator('#curve-chart-tooltip').textContent(), /Observed length.*Rule severity/s);
+        await page.locator('#defect-chart-tooltip:not([hidden])').waitFor();
+        assert.match(await page.locator('#defect-chart-tooltip').textContent(), /Dark curve.*Curve rule/s);
       }
+      // A click on any chart picks that layer for the main view without moving
+      // the page; the chamber log's printer-only stretch has no layer to pick.
+      box = await onScreen('#defect-chart');
+      const scrolledTo = await page.evaluate(() => window.scrollY);
+      await page.mouse.click(box.x + 2, box.y + box.height * 0.5);
+      await page.locator('#layer-title', { hasText: 'Layer 1755' }).waitFor();
+      assert.equal(await page.evaluate(() => window.scrollY), scrolledTo, 'a chart click does not scroll the page');
+      box = await onScreen('#chamber-log-chart');
+      await page.mouse.click(box.x + box.width - 2, box.y + box.height * 0.5);
+      await page.waitForTimeout(150);
+      assert.match(await page.locator('#layer-title').textContent(), /Layer 1755(?!\d)/, 'the log-only stretch selects nothing');
+      box = await onScreen('#scan-chart');
+      await page.mouse.click(box.x + box.width - 2, box.y + box.height * 0.5);
+      await page.locator('#layer-title', { hasText: 'Layer 2354' }).waitFor();
       // The spike's layer reports its mean and its range; env. flow is not
       // reported rather than zero, and humidity is not listed.
       await page.locator('#chamber-log-chart').scrollIntoViewIfNeeded();
@@ -381,12 +420,12 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     assert.ok((await followPage.locator('#play-toggle').boundingBox()).width >= 40, 'transport targets grew to 40 px');
     assert.deepEqual(await (async () => {
       const seen = [];
-      for (let press = 0; press < 3; press += 1) {
+      for (let press = 0; press < 4; press += 1) {
         await speed.click();
         seen.push([await speed.textContent(), await speed.getAttribute('aria-label')]);
       }
       return seen;
-    })(), [['2×', 'Playback speed 2×'], ['0.5×', 'Playback speed 0.5×'], ['1×', 'Playback speed 1×']]);
+    })(), [['2×', 'Playback speed 2×'], ['4×', 'Playback speed 4×'], ['0.5×', 'Playback speed 0.5×'], ['1×', 'Playback speed 1×']]);
     assert.equal(await followPage.evaluate(() => localStorage.getItem('slm-review-play-speed')), '1');
     const pill = await followPage.locator('#defect-label').evaluate(node => {
       const style = getComputedStyle(node);
@@ -480,7 +519,9 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     await oldPage.goto(`http://127.0.0.1:${server.address().port}/`);
     await oldPage.locator('#layer-title', { hasText: 'Layer 2354' }).waitFor();
     assert.equal(await oldPage.locator('#argon-chart-card').isVisible(), false);
-    assert.equal(await oldPage.locator('#curve-chart-card').isVisible(), false);
+    // No curve recorded: the defect chart keeps its single area lane.
+    assert.deepEqual(await oldPage.locator('#defect-legend span').allTextContents(), ['Deficit area', 'Unrenewed']);
+    assert.equal(await oldPage.locator('#model-card').isVisible(), true);
     assert.equal(await oldPage.locator('#chamber-log-card').isVisible(), false, 'no log, no card');
     assert.equal(await oldPage.locator('.argon-panel').isVisible(), false);
     // Capture times still give a layer cycle on an older live build, so the

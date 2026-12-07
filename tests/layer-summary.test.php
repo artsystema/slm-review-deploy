@@ -19,6 +19,7 @@ $measured = ReviewRepository::summaryOfManifest($manifest([
     'dark_curve_skeleton_pixels' => 632,
     'dark_curve_span_px' => 421.9,
     'dark_curve_severity_reported' => 3,
+    'dark_curve_roi_context_pixels' => 699545,
     'layer_scan_measured_seconds' => 520.717669,
     'layer_scan_planned_seconds' => 515.2568,
 ]));
@@ -29,6 +30,18 @@ if ($measured['dark_curve_skeleton_pixels'] !== 632.0
     || $measured['dark_curve_span_px'] !== 421.9
     || $measured['dark_curve_severity'] !== 3) {
     throw new RuntimeException('dark curve measurements were not summarised from the manifest metrics');
+}
+
+// The analysed plate area is the curve chart's scale (migration 013). Only a
+// positive, finite area is one; a missing, zero or junk area stays unknown, so
+// the viewer draws no share rather than an infinite or negative one.
+if ($measured['dark_curve_roi_context_pixels'] !== 699545.0) {
+    throw new RuntimeException('the dark curve plate area was not summarised from the manifest metrics');
+}
+foreach ([[], ['dark_curve_roi_context_pixels' => 0], ['dark_curve_roi_context_pixels' => -5], ['dark_curve_roi_context_pixels' => 'n/a']] as $metrics) {
+    if (ReviewRepository::summaryOfManifest($manifest($metrics))['dark_curve_roi_context_pixels'] !== null) {
+        throw new RuntimeException('an unusable plate area became a curve scale');
+    }
 }
 
 if ($measured['layer_scan_measured_s'] !== 520.717669 || $measured['layer_scan_planned_s'] !== 515.2568) {
@@ -56,8 +69,8 @@ foreach ([[], ['renewal_before_after_unrenewed_frac' => null], ['renewal_before_
 if (ReviewRepository::summaryOfManifest('{not json')['renewal_unrenewed_frac'] !== null) {
     throw new RuntimeException('an unreadable manifest produced a renewal value');
 }
-if (ReviewRepository::SUMMARY_VERSION < 4) {
-    throw new RuntimeException('rows summarised before migration 011 would never gain scan-time columns');
+if (ReviewRepository::SUMMARY_VERSION < 5) {
+    throw new RuntimeException('rows summarised before migration 013 would never gain the curve plate area');
 }
 
 echo "layer summary ok\n";

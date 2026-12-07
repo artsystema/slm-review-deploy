@@ -11,9 +11,12 @@ final class ReviewRepository
 {
     /** The shape `summary_version` marks a row as having been written in.
      *  3 adds dark-curve geometry/severity (migration 010); 4 adds the
-     *  measured and planned layer scan times (migration 011). Rows at an older
-     *  version are re-summarised from their manifest like unsummarised ones. */
-    public const SUMMARY_VERSION = 4;
+     *  measured and planned layer scan times (migration 011); 5 adds the dark
+     *  curve detector's analysed plate area (migration 013), the scale that
+     *  turns a curve's pixel length into a share of the plate width. Rows at
+     *  an older version are re-summarised from their manifest like
+     *  unsummarised ones. */
+    public const SUMMARY_VERSION = 5;
 
     /** At most this many rows are summarised on any one read, so a first
      *  request against a long history cannot run past the execution limit.
@@ -181,7 +184,7 @@ final class ReviewRepository
         $sql = 'SELECT p.id, p.run_local_id, p.run_mode, p.layer_index, p.captured_at, p.analysis_status,
                        p.severity, p.summary_version, p.deficit_area_frac, p.renewal_unrenewed_frac,
                        p.dark_curve_skeleton_pixels, p.dark_curve_span_px, p.dark_curve_severity,
-                       p.layer_scan_measured_s, p.layer_scan_planned_s,
+                       p.dark_curve_roi_context_pixels, p.layer_scan_measured_s, p.layer_scan_planned_s,
                        p.argon_combined_value, p.argon_combined_state, p.argon_units, p.argon_channels_json,
                        p.preview_sha256,
                        CASE WHEN p.summary_version IS NULL OR p.summary_version < ' . self::SUMMARY_VERSION . '
@@ -230,6 +233,10 @@ final class ReviewRepository
                          'skeleton_pixels' => $summary['dark_curve_skeleton_pixels'],
                          'span_px' => $summary['dark_curve_span_px'],
                          'severity' => $summary['dark_curve_severity'],
+                         // The plate area the detector looked at, in the same
+                         // working pixels as the length: the viewer's scale
+                         // for "share of the plate width". Null when unknown.
+                         'roi_context_pixels' => $summary['dark_curve_roi_context_pixels'],
                      ],
                     // Seconds the printer spent exposing the layer: measured on
                     // a live watch, planned by the job file. Null is "not
@@ -284,6 +291,7 @@ final class ReviewRepository
                         renewal_unrenewed_frac = :unrenewed,
                         dark_curve_skeleton_pixels = :curve_pixels,
                         dark_curve_span_px = :curve_span, dark_curve_severity = :curve_severity,
+                        dark_curve_roi_context_pixels = :curve_area,
                         layer_scan_measured_s = :scan_measured, layer_scan_planned_s = :scan_planned,
                         argon_combined_value = :combined_value, argon_combined_state = :combined_state,
                         argon_units = :units, argon_channels_json = :channels, preview_sha256 = :preview
@@ -298,6 +306,7 @@ final class ReviewRepository
                     'curve_pixels' => $summary['dark_curve_skeleton_pixels'],
                     'curve_span' => $summary['dark_curve_span_px'],
                     'curve_severity' => $summary['dark_curve_severity'],
+                    'curve_area' => $summary['dark_curve_roi_context_pixels'],
                     'scan_measured' => $summary['layer_scan_measured_s'],
                     'scan_planned' => $summary['layer_scan_planned_s'],
                     'combined_value' => $summary['combined_value'],
@@ -380,6 +389,9 @@ final class ReviewRepository
             'dark_curve_severity' => is_numeric($metrics['dark_curve_severity_reported'] ?? null)
                 ? max(0, min(3, (int) round((float) $metrics['dark_curve_severity_reported'])))
                 : null,
+            // An area is a scale only when it is a positive, finite number;
+            // anything else would turn a curve into a nonsense percentage.
+            'dark_curve_roi_context_pixels' => self::positive($metrics['dark_curve_roi_context_pixels'] ?? null),
             'layer_scan_measured_s' => self::seconds($metrics['layer_scan_measured_seconds'] ?? null),
             'layer_scan_planned_s' => self::seconds($metrics['layer_scan_planned_seconds'] ?? null),
             'combined_value' => is_numeric($combined['value'] ?? null) ? (float) $combined['value'] : null,
@@ -388,6 +400,16 @@ final class ReviewRepository
             'channels' => $channels,
             'preview_sha256' => self::previewSha(is_array($manifest['media'] ?? null) ? $manifest['media'] : []),
         ];
+    }
+
+    /** A finite number above zero, or null. */
+    private static function positive(mixed $value): ?float
+    {
+        if (!is_numeric($value)) {
+            return null;
+        }
+        $number = (float) $value;
+        return is_finite($number) && $number > 0 ? $number : null;
     }
 
     /** A duration in seconds, or null for anything that is not a finite, non-negative number. */
@@ -459,6 +481,9 @@ final class ReviewRepository
             'dark_curve_severity' => $row['dark_curve_severity'] === null
                 ? null
                 : (int) $row['dark_curve_severity'],
+            'dark_curve_roi_context_pixels' => $row['dark_curve_roi_context_pixels'] === null
+                ? null
+                : (float) $row['dark_curve_roi_context_pixels'],
             'layer_scan_measured_s' => $row['layer_scan_measured_s'] === null
                 ? null
                 : (float) $row['layer_scan_measured_s'],
@@ -484,6 +509,7 @@ final class ReviewRepository
             'dark_curve_skeleton_pixels' => null,
             'dark_curve_span_px' => null,
             'dark_curve_severity' => null,
+            'dark_curve_roi_context_pixels' => null,
             'layer_scan_measured_s' => null,
             'layer_scan_planned_s' => null,
             'combined_value' => null,
