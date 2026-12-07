@@ -8,16 +8,28 @@ the `review-sync` agent.
 It is deliberately dependency-free: cPanel already provides PHP and MySQL,
 and the service uses PDO rather than Composer or a long-running process.
 
-The main viewer has an always-visible **Live chamber** card to the left of the
-layer viewer, with the selected-layer card under it in the same column; the
-viewer takes the rest of the width beside both. The column is 580–650 px on
-wide desktops (1480 px and up) and 250–290 px below that. The chamber card ends
-under its 4:3 picture and the selected-layer card fills the column down to the
-viewer's bottom edge. On narrow screens all cards stack. The card is built like the viewer: a status pill
-(connecting, live, starting, idle, paused, offline, stale), the picture with
-no player controls. The reported resolution, frame rate and time of the last
-uploaded segment sit in the card's heading beside the CAMERA kicker, and are
-blank while there is no picture. The relay player posts
+The top of the page is the layer viewer on the right and a side column on the
+left. The viewer's column is exactly as wide as its stage at full height
+(`min(64vh, 700px)` times the session's image aspect, set on the grid as
+`--stage-aspect`), so the frame fills the stage with no dark bands beside it;
+the side column takes the rest, at least 360 px (320 px under 1280 px), and
+a viewer squeezed by that minimum shrinks its stage in proportion rather than
+letterbox. The side column holds the **3D preview** card, the notice under
+it, and the selected-layer card, whose left part is the always-visible **Live
+chamber** camera, flush with the card's edges and as tall as the card, with
+the layer's verdict on its right. The 3D card takes whatever height
+the other two leave, so the column ends level with the viewer. Where the side
+column is too narrow for the verdict and the camera side by side (under
+`--side-stack-below`, 576 px -- it depends on the screen's height as well as
+its width, so `review.js` measures it), the selected-layer card spans the page
+under both columns instead. On phones (760 px and under) the cards stack:
+notice, viewer, selected layer with the camera across its top, 3D preview.
+The camera is a 4:3 picture with a one-line heading and no frame or margin of
+its own, a hairline dividing it from the verdict: a status pill
+(connecting, live, starting, idle, paused, offline, stale) and the picture
+with no player controls. The reported resolution, frame rate and time of the
+last uploaded segment sit in the heading beside the LIVE CHAMBER label, and
+are blank while there is no picture. The relay player posts
 `slm-chamber-video` messages (state, size, FPS, segment time) to the page,
 which checks their origin against `chamber_stream_url` and shows the state in
 the reviewer's language; three missed 5-second reports turn the pill to
@@ -197,13 +209,23 @@ verbatim evidence sent by the monitor. The selected layer keeps operational
 facts visible while processor, rules, profile, and monitor-build provenance is
 available under the collapsed **Technical details** section.
 
-Below the printer log, the **3D preview** card takes the left half of the
-screen and the build charts -- Defect area, Argon channels, Time per layer --
-stack in the right half; below 980 px they form one column, 3D card first. The
-3D card shows the job's parts cut at the selected layer once the monitor has
-published them, and says so until then (see "3D build preview" below). An
-Argon or Time card is hidden when
-that session never recorded the corresponding data.
+Below the printer log the build charts -- Defect area, Argon channels, Time
+per layer -- sit side by side in one row, every canvas the same height so the
+plots share a baseline; under 1280 px the defect chart takes a row of its own
+and the other two share the next, and under 980 px they form one column. The
+3D card at the top of the page shows the job's parts cut at the selected layer
+once the monitor has published them, and says so until then (see "3D build
+preview" below). An Argon or Time card is hidden when that session never
+recorded the corresponding data.
+
+The **Argon channels** card also carries what the selected-layer card used to
+show of the argon: its pill is the selected layer's combined reserve, named
+for its layer (`L2354 · 7.50 MPa`) because the other charts' pills report the
+build's latest; each channel's reading for that layer sits beside its colour
+in the legend, with how old the gauge reading was in its hover title (a
+channel the layer did not record is dimmed, one it recorded but could not
+read is a warning); and the **Argon left** runway is the line under the
+chart. The readout follows a drag frame by frame.
 
 The dark curve has no card of its own. Where a build traced one, the Defect
 area chart gains a second lane: the curve's centerline length as a share of
@@ -216,18 +238,27 @@ a measurement in millimetres. The lane has its own axis, so the defect areas
 are not flattened under it, and the hover gives the share, the raw pixels and
 the curve rule's result. A layer whose manifest has no bed area shows no share.
 The selected-layer facts repeat curve measurements so the chart cursor and
-evidence image can be checked together. All stats stay on one row and stored
-warning/critical states are colour coded.
+evidence image can be checked together. The stats are tiles in rows of three
+(two by two when there are four); every tile keeps its note's line, so the
+card does not change height as the selection moves, and a value or note cut
+short is whole in the tile's hover title. Stored warning/critical states are
+colour coded. Captured, Scan time and Status follow as one wrapped line of
+label-value pairs.
 
 All three build charts expose exact per-layer details without interpolating
 between samples. Hover with a mouse, or press and drag horizontally with a
 finger, to see the nearest stored layer, its analysis state and every series
 value plotted by that chart. A touch tooltip remains visible after release so
 the finger does not cover the values; tapping elsewhere dismisses it. Vertical
-touch scrolling remains available over the charts. A click on any chart
-selects the layer under the pointer in the main view, as the filmstrip does,
-without scrolling the page; the printer log's stretch past the last camera
-layer has no images, so a click there selects nothing.
+touch scrolling remains available over the charts. Pressing on any chart
+scrubs the build as the timeline does: the frame, the playhead, the
+filmstrip, the 3D cut, the argon readout and every chart's marker follow the
+pointer frame by frame, the drag holds on past the chart's edges, and the
+selected-layer card and the layer's evidence load on release. A click is a
+scrub that did not move. None of it scrolls the page. A finger is not
+previewed until it moves sideways or lifts, and a swipe the browser takes for
+a page scroll puts the selection back where it was. The printer log's stretch
+past the last camera layer has no images, so pointing there selects nothing.
 
 ## Deleting an ended remote session
 
@@ -345,8 +376,9 @@ The migration adds a table only and does not backfill or modify publications.
 2. Run the agent with `--once`; its JSON output should show `committed: 1` for
    a new bundle, then `attempted: 0` on the next pass.
 3. Open the viewer. Select the session and confirm the index, verdict, defect
-   chart point, and argon snapshot match the local manifest. Confirm the
-   **Argon left** line under the snapshot reads either `~N h at R units/h` on a
+   chart point, and argon snapshot (on the Argon channels card) match the
+   local manifest. Confirm the **Argon left** line under the argon chart
+   reads either `~N h at R units/h` on a
    session whose reserve is falling, or a stated reason (`not enough committed
    layers…`, `argon steady…`) — it is fitted here from the layers' combined
    values, not sent by the monitor. Confirm each frame carries the burned
@@ -385,7 +417,9 @@ The migration adds a table only and does not backfill or modify publications.
      under the finger does not jump as the gearing changes. A build already
      finer than a rung asks for is left alone, so a short one never crawls.
    - Press and drag along the timeline directly under the image; frames follow
-     the finger and the bubble names the layer being passed. While dragging,
+     the finger and the bubble names the layer being passed. Then drag along
+     any build chart: the frame, the playhead, the 3D cut and every chart's
+     marker follow it the same way, and the page does not move. While dragging,
      the selected layer's kicker says *preview* and the evidence for the layer
      landed on loads when the drag stops -- a drag crosses hundreds of layers
      and must not fetch a build's worth of them.
@@ -395,7 +429,8 @@ The migration adds a table only and does not backfill or modify publications.
      detector views. The frame must not change size or position between them.
    - Switch between EN and УКР and between light and dark themes. Reload and
      confirm both preferences persist. Expand and collapse Technical details;
-     the verdict, capture/status facts, and argon snapshot must remain visible.
+     the verdict and capture/status facts must remain visible, and the argon
+     readout on its chart card.
    - Pinch or double-tap to zoom, drag to pan, and confirm the zoom is held
      when the layer or the view changes. `0` resets it.
    - Swipe left/right on an unzoomed image, and use Left/Right, Home/End and
@@ -605,7 +640,7 @@ pixels rather than the layers:
   before the monitor sent them stay *not recorded*. The monitor also writes it
   into the bar burned onto each image, after the date
   (`... | 2026-11-25 12:53 +0200 | scan ~8m 46s (plan 8m 32s)`).
-- **Time per layer** is the last build chart in the right-hand column. It
+- **Time per layer** is the last build chart in the row. It
   plots, in minutes per layer, the measured scan, the job file's
   planned scan (dashed), and the layer cycle: the time between consecutive
   layers' captures, drawn only on a live watch (`run_mode` `watch`) and only
@@ -694,10 +729,14 @@ pixels rather than the layers:
 
 ## 3D build preview
 
-The card left of the charts shows the job's parts as the printer's job file
-describes them, cut at the selected layer's height and shaded by what the
-monitor reported for every layer below it. It is labelled experimental, and
-its caption says what it is: the job's plan, not the part as built.
+The card at the top left of the page shows the job's parts as the printer's
+job file describes them, cut at the selected layer's height and shaded by what
+the monitor reported for every layer below it. It is labelled experimental.
+Its description -- the job's plan, not the part as built; the camera's layer
+taken as the job's; how far it was simplified -- is not printed on the card:
+it is the heading's hover title and is read out with the stage. Over the
+stage, the colour key is a column in the top-left corner, the zoom and reset
+buttons top right, and how to work the view bottom right.
 
 Where it comes from. While a session watches an FTP job folder, the monitor
 reads the loaded job's `Parts_Supports_3mf/` folder on the printer
@@ -715,7 +754,7 @@ What it shows:
 - **Cut height** is the top of the selected layer from the job's own `<Z>`
   table, not layer × thickness. The heading shows it (`layer 2056 · z 82.24
   mm`). The camera's layer number is taken as the job's layer number, as the
-  ETA already assumes; the caption says so.
+  ETA already assumes; the description says so.
 - **Below the cut**, each band is the worst result published for the layers it
   covers. Ranks, lowest to highest: normal, *no layer published*, *no
   verdict*, info, warning, critical. A layer the monitor did not publish, or

@@ -54,7 +54,12 @@ test('chamber and build rail layouts work across widths; chamber access follows 
       const relayPage = `<script>
         addEventListener('message', (event) => { if (event.source === parent && event.data?.type === 'slm-chamber-host') document.body.dataset.hosted = '1'; });
         parent.postMessage({ type: 'slm-chamber-access', state: 'ready' }, '*');
-        parent.postMessage({ type: 'slm-chamber-video', state: 'live', width: 640, height: 480, fps: 12, uploadedAt: new Date().toISOString() }, '*');
+        // Every few seconds, as the real relay reports: the page turns a picture
+        // stale after three missed reports, and a loaded test machine can take
+        // that long to reach the badge check.
+        const report = () => parent.postMessage({ type: 'slm-chamber-video', state: 'live', width: 640, height: 480, fps: 12, uploadedAt: new Date().toISOString() }, '*');
+        report();
+        setInterval(report, 2000);
       </script><p>relay test page</p>`;
       await page.route('https://live.example.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: relayPage }));
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -65,18 +70,42 @@ test('chamber and build rail layouts work across widths; chamber access follows 
       const chamberBox = await panel.boundingBox();
       const viewerBox = await viewer.boundingBox();
       const detailsBox = await details.boundingBox();
+      const modelBox = await page.locator('#model-card').boundingBox();
+      const noticeBox = await page.locator('#notice').boundingBox();
+      // The camera is the selected layer's card's first part wherever the page
+      // is laid out: flush with the card's left and top edges, no frame or
+      // margin of its own.
+      assert.equal(await panel.evaluate((node) => node.parentElement.classList.contains('evidence-card') && !node.previousElementSibling), true);
+      assert.ok(Math.abs(chamberBox.x - (detailsBox.x + 1)) < 1.5 && Math.abs(chamberBox.y - (detailsBox.y + 1)) < 1.5, `camera flush with the card's corner at ${width} px`);
+      assert.equal(await panel.evaluate((node) => getComputedStyle(node).borderTopWidth), '0px', 'no frame of its own');
       if (width > 760) {
-        assert.ok(chamberBox.x < viewerBox.x && detailsBox.y > chamberBox.y, 'chamber and selected layer should stack beside the viewer');
-        assert.ok(Math.abs(chamberBox.x - detailsBox.x) < 1 && Math.abs(chamberBox.width - detailsBox.width) < 1, 'side cards share one column');
-        assert.ok(Math.abs(chamberBox.y - viewerBox.y) < 2, 'camera and viewer start level');
-        const bottoms = [viewerBox.y + viewerBox.height, detailsBox.y + detailsBox.height];
-        assert.ok(Math.abs(bottoms[0] - bottoms[1]) < 2, `the side column should end with the viewer: ${bottoms.join(', ')}`);
-        if (width >= 1480) {
-          assert.ok(chamberBox.width >= 649 && chamberBox.width <= 651, 'wide desktop should give the side column 650px');
-          assert.ok(viewerBox.width >= width - 650 - 60, 'the viewer takes the rest of the width');
+        assert.ok(modelBox.x < viewerBox.x && Math.abs(modelBox.y - viewerBox.y) < 2, '3D preview and viewer start level, side by side');
+        const verdictBox = await page.locator('.evidence-main').boundingBox();
+        assert.ok(verdictBox.x >= chamberBox.x + chamberBox.width - 1 && Math.abs(verdictBox.y - chamberBox.y) < 1.5, 'the verdict beside the camera, on its right');
+        assert.ok(Math.abs((chamberBox.y + chamberBox.height) - (detailsBox.y + detailsBox.height - 1)) < 1.5, 'the camera runs the card’s full height');
+        assert.ok(noticeBox.y > modelBox.y + modelBox.height - 1 && noticeBox.x + noticeBox.width <= viewerBox.x, 'notice under the 3D preview, beside the viewer');
+        // The viewer's column is its stage's width at full height: no dark bands.
+        const stageBox = await page.locator('#stage').boundingBox();
+        if (width >= 1280) {
+          assert.ok(Math.abs(modelBox.x - detailsBox.x) < 1 && Math.abs(modelBox.width - detailsBox.width) < 1, 'side cards share one column');
+          const bottoms = [viewerBox.y + viewerBox.height, detailsBox.y + detailsBox.height];
+          assert.ok(Math.abs(bottoms[0] - bottoms[1]) < 2, `the side column should end with the viewer: ${bottoms.join(', ')}`);
+          assert.ok(Math.abs(stageBox.height - Math.min(800 * 0.64, 700)) < 1.5, `stage at full height at ${width} px`);
+          assert.ok(Math.abs(stageBox.width - stageBox.height * 4 / 3) < 2, `the viewer is as wide as its 4:3 stage at ${width} px: ${stageBox.width} x ${stageBox.height}`);
+          assert.ok(modelBox.width > 600, 'the side column takes the rest of the width');
+        } else {
+          // Narrower, the layer card spans both columns under them, and the
+          // 3D preview and notice end level with the viewer.
+          assert.ok(detailsBox.y > viewerBox.y + viewerBox.height, 'layer card under the viewer');
+          assert.ok(Math.abs(detailsBox.width - (viewerBox.x + viewerBox.width - modelBox.x)) < 2, 'layer card spans both columns');
+          assert.ok(Math.abs((noticeBox.y + noticeBox.height) - (viewerBox.y + viewerBox.height)) < 2, 'side column ends with the viewer');
+          assert.ok(stageBox.width <= stageBox.height * 4 / 3 + 2, 'a narrowed stage keeps its shape rather than letterbox');
         }
       } else {
-        assert.ok(chamberBox.y < viewerBox.y && viewerBox.y < detailsBox.y, 'phone cards should stack');
+        assert.ok(viewerBox.y < detailsBox.y && detailsBox.y < modelBox.y, 'phone cards stack: frame, layer with camera, 3D preview');
+        const verdictBox = await page.locator('.evidence-main').boundingBox();
+        assert.ok(verdictBox.y >= chamberBox.y + chamberBox.height - 1, 'a phone puts the camera across the top, the verdict under it');
+        assert.ok(Math.abs(chamberBox.width - (detailsBox.width - 2)) < 1.5, 'the camera spans the card on a phone');
       }
       assert.equal(await panel.locator('summary').count(), 0);
       assert.equal(await page.locator('#chamber-live-open').count(), 0);

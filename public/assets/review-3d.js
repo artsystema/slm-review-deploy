@@ -74,6 +74,9 @@ void main() {
 }`;
 
 const DEFAULT_VIEW = { azimuth: -0.96, elevation: 0.5, zoom: 1 };
+// Narrowest width-to-height at which the default view still shows the whole
+// build across; a narrower canvas moves the camera back rather than crop it.
+const FIT_ASPECT = 1.2;
 
 export function createModelView(container, { onStatus = () => {} } = {}) {
   const canvas = document.createElement('canvas');
@@ -176,7 +179,12 @@ export function createModelView(container, { onStatus = () => {} } = {}) {
     const { min, max } = geometry.header.bounds;
     const target = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) * 0.45];
     const extent = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) || 100;
-    const distance = extent * 1.55 / view.zoom;
+    // The field of view is fixed vertically, so a canvas narrower than this
+    // would crop the build at its sides: the camera backs off in proportion
+    // instead, keeping the framing a landscape stage gets.
+    const aspect = width / Math.max(1, height);
+    const narrow = Math.max(1, FIT_ASPECT / aspect);
+    const distance = extent * 1.55 * narrow / view.zoom;
     const eye = [
       target[0] + distance * Math.cos(view.elevation) * Math.cos(view.azimuth),
       target[1] + distance * Math.cos(view.elevation) * Math.sin(view.azimuth),

@@ -485,21 +485,7 @@ final class Application
     </header>
     <main class="review-shell">
       <section class="selected-grid" aria-label="Live chamber and selected layer" data-i18n-aria="selected.aria">
-        <aside id="chamber-live" class="panel chamber-live" aria-label="Live chamber" data-i18n-aria="chamber.title">
-          <div class="chamber-live-heading">
-            <div class="chamber-live-title"><div class="chamber-live-kicker"><span data-i18n="chamber.kicker">CAMERA</span><span id="chamber-meta" class="chamber-meta"></span></div><h2 data-i18n="chamber.title">Live chamber</h2></div>
-            <span id="chamber-badge" class="chamber-badge" data-state="connecting"><span class="chamber-badge-dot" aria-hidden="true"></span><span id="chamber-badge-label" data-i18n="chamber.badge.connecting">Connecting</span></span>
-            <button id="chamber-lightbox-close" class="chamber-lightbox-close" type="button" aria-label="Close enlarged video" data-i18n-aria="chamber.close" hidden>&times;</button>
-          </div>
-          <div id="chamber-media" class="chamber-media is-loading">
-            <iframe id="chamber-live-player" title="Live chamber camera" data-i18n-aria="chamber.player" data-stream-url="{{stream_url}}" allow="autoplay; fullscreen" referrerpolicy="no-referrer" hidden></iframe>
-            <span class="chamber-media-placeholder" aria-hidden="true"></span>
-            <p id="chamber-live-status" class="chamber-media-message" role="status" data-i18n="chamber.connecting">Opening the video relay…</p>
-            <div class="chamber-media-controls">
-              <button id="chamber-lightbox-open" class="chamber-lightbox-open" type="button" aria-label="Enlarge video" data-i18n-aria="chamber.enlarge" title="Enlarge video" data-i18n-title="chamber.enlarge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-            </div>
-          </div>
-        </aside>
+        <article id="model-card" class="panel chart-card model-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="model.eyebrow">JOB GEOMETRY · EXPERIMENTAL</p><h2 data-i18n="model.title">3D preview</h2></div><strong id="model-label">not available</strong></div><div id="model-stage" class="model-stage" data-state="absent" aria-describedby="model-caption"><p id="model-empty" class="model-empty">The parts from the printer’s job file will appear here, cut at the selected layer and shaded by each layer’s result. Their geometry is not published to this site yet.</p><div id="model-legend" class="model-legend" hidden></div><div id="model-controls" class="model-controls" hidden><button type="button" id="model-zoom-in" aria-label="Zoom in" data-i18n-aria="model.zoom_in">+</button><button type="button" id="model-zoom-out" aria-label="Zoom out" data-i18n-aria="model.zoom_out">−</button><button type="button" id="model-reset" aria-label="Reset view" data-i18n-aria="model.reset">⟲</button></div><p id="model-hint" class="model-hint" hidden></p></div><p id="model-caption" class="sr-only" hidden></p></article>
         <section id="notice" class="notice" aria-live="polite" data-i18n="notice.loading">Loading committed sessions...</section>
         <div id="chamber-lightbox-backdrop" class="chamber-lightbox-backdrop" hidden></div>
         <article class="panel viewer-card">
@@ -599,33 +585,48 @@ final class Application
           </div>
         </article>
         <aside class="panel evidence-card">
-          <div class="selected-heading"><div><p class="eyebrow selected-kicker"><span data-i18n="selected.eyebrow">SELECTED LAYER</span><span id="layer-position" class="layer-position"></span><span id="layer-view-note" class="layer-view-note"></span></p><h1 id="layer-title" data-i18n="selected.none">No layer</h1></div><span id="layer-severity" class="severity-badge severity-unknown" data-i18n="unknown">unknown</span></div>
-          <p id="analysis-reason" class="analysis-reason" data-i18n="selected.prompt">Select a committed layer to inspect its result.</p>
-          <div id="layer-stats" class="layer-stats"></div>
-          <dl id="layer-summary"></dl>
-          <details id="metadata-details" class="metadata-details"><summary data-i18n="meta.summary">Technical details</summary><dl id="layer-facts"></dl></details>
-          <details id="decision-details" class="metadata-details decision-details" hidden>
-            <summary id="decision-summary" aria-disabled="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 6.5 13.3 10.7 17.5 12 13.3 13.3 12 17.5 10.7 13.3 6.5 12 10.7 10.7Z"/><circle cx="18" cy="6" r="1"/></svg><span data-i18n="review.title">CV assessment review</span><span id="decision-badge" class="decision-badge" data-i18n="review.unavailable">Unavailable</span></summary>
-            <div class="decision-content">
-              <p class="decision-explainer" data-i18n="review.explainer">Agree or disagree with the recorded CV assessment. This does not change alerts or printer state.</p>
-              <form id="decision-unlock" class="decision-unlock"><label for="decision-token" data-i18n="review.token">Private review token</label><div><input id="decision-token" type="password" autocomplete="off" aria-label="Private review token" data-i18n-aria="review.token" required><button type="submit" data-i18n="review.unlock">Unlock</button></div></form>
-              <button id="decision-lock" class="decision-lock" type="button" data-i18n="review.lock" hidden>Lock decisions</button>
-              <p id="decision-status" class="decision-status" role="status" aria-live="polite"></p>
-              <div id="decision-controls" hidden>
-                <label class="decision-note"><span data-i18n="review.note">Optional observation</span><textarea id="decision-note" maxlength="1000" rows="2"></textarea></label>
-                <div class="decision-buttons"><button id="decision-approve" type="button" data-i18n="review.approve">Approve CV</button><button id="decision-reject" type="button" data-i18n="review.reject">Reject CV</button></div>
-                <details id="decision-history" class="decision-history" hidden><summary data-i18n="review.history">Decision history</summary><ol id="decision-history-list"></ol></details>
+          <aside id="chamber-live" class="chamber-live" aria-label="Live chamber" data-i18n-aria="chamber.title">
+            <div class="chamber-live-heading">
+              <div class="chamber-live-title"><h2 data-i18n="chamber.title">Live chamber</h2><span id="chamber-meta" class="chamber-meta"></span></div>
+              <span id="chamber-badge" class="chamber-badge" data-state="connecting"><span class="chamber-badge-dot" aria-hidden="true"></span><span id="chamber-badge-label" data-i18n="chamber.badge.connecting">Connecting</span></span>
+              <button id="chamber-lightbox-close" class="chamber-lightbox-close" type="button" aria-label="Close enlarged video" data-i18n-aria="chamber.close" hidden>&times;</button>
+            </div>
+            <div id="chamber-media" class="chamber-media is-loading">
+              <iframe id="chamber-live-player" title="Live chamber camera" data-i18n-aria="chamber.player" data-stream-url="{{stream_url}}" allow="autoplay; fullscreen" referrerpolicy="no-referrer" hidden></iframe>
+              <span class="chamber-media-placeholder" aria-hidden="true"></span>
+              <p id="chamber-live-status" class="chamber-media-message" role="status" data-i18n="chamber.connecting">Opening the video relay…</p>
+              <div class="chamber-media-controls">
+                <button id="chamber-lightbox-open" class="chamber-lightbox-open" type="button" aria-label="Enlarge video" data-i18n-aria="chamber.enlarge" title="Enlarge video" data-i18n-title="chamber.enlarge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
               </div>
             </div>
-          </details>
-          <section class="argon-panel"><div class="subheading"><span data-i18n="argon.title">Argon snapshot</span><strong id="argon-combined">--</strong></div><div id="argon-state" class="argon-state" data-i18n="argon.unavailable">Argon context unavailable.</div><div id="argon-runway" class="argon-runway" data-state="muted">Argon left: --</div></section>
+          </aside>
+          <div class="evidence-main">
+            <div class="selected-heading"><div><p class="eyebrow selected-kicker"><span data-i18n="selected.eyebrow">SELECTED LAYER</span><span id="layer-position" class="layer-position"></span><span id="layer-view-note" class="layer-view-note"></span></p><h1 id="layer-title" data-i18n="selected.none">No layer</h1></div><span id="layer-severity" class="severity-badge severity-unknown" data-i18n="unknown">unknown</span></div>
+            <p id="analysis-reason" class="analysis-reason" data-i18n="selected.prompt">Select a committed layer to inspect its result.</p>
+            <div id="layer-stats" class="layer-stats"></div>
+            <dl id="layer-summary" class="layer-summary"></dl>
+            <details id="metadata-details" class="metadata-details"><summary data-i18n="meta.summary">Technical details</summary><dl id="layer-facts"></dl></details>
+            <details id="decision-details" class="metadata-details decision-details" hidden>
+              <summary id="decision-summary" aria-disabled="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 6.5 13.3 10.7 17.5 12 13.3 13.3 12 17.5 10.7 13.3 6.5 12 10.7 10.7Z"/><circle cx="18" cy="6" r="1"/></svg><span data-i18n="review.title">CV assessment review</span><span id="decision-badge" class="decision-badge" data-i18n="review.unavailable">Unavailable</span></summary>
+              <div class="decision-content">
+                <p class="decision-explainer" data-i18n="review.explainer">Agree or disagree with the recorded CV assessment. This does not change alerts or printer state.</p>
+                <form id="decision-unlock" class="decision-unlock"><label for="decision-token" data-i18n="review.token">Private review token</label><div><input id="decision-token" type="password" autocomplete="off" aria-label="Private review token" data-i18n-aria="review.token" required><button type="submit" data-i18n="review.unlock">Unlock</button></div></form>
+                <button id="decision-lock" class="decision-lock" type="button" data-i18n="review.lock" hidden>Lock decisions</button>
+                <p id="decision-status" class="decision-status" role="status" aria-live="polite"></p>
+                <div id="decision-controls" hidden>
+                  <label class="decision-note"><span data-i18n="review.note">Optional observation</span><textarea id="decision-note" maxlength="1000" rows="2"></textarea></label>
+                  <div class="decision-buttons"><button id="decision-approve" type="button" data-i18n="review.approve">Approve CV</button><button id="decision-reject" type="button" data-i18n="review.reject">Reject CV</button></div>
+                  <details id="decision-history" class="decision-history" hidden><summary data-i18n="review.history">Decision history</summary><ol id="decision-history-list"></ol></details>
+                </div>
+              </div>
+            </details>
+          </div>
         </aside>
       </section>
       <article id="chamber-log-card" class="panel chart-card chamber-log-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="chamber_log.eyebrow">PRINTER PROCESS LOG</p><h2 data-i18n="chamber_log.title">Chamber atmosphere</h2></div><strong id="chamber-log-label">--</strong></div><div id="chamber-log-legend" class="chart-legend"></div><canvas id="chamber-log-chart" height="320" aria-label="Chamber atmosphere chart" data-i18n-aria="chamber_log.aria"></canvas><p class="chart-note"><span id="chamber-log-age" class="chamber-log-age" data-state="fresh"></span> <span data-i18n="chamber_log.note">From the printer’s own job log, summarised per printer layer: the line is the layer’s mean, the shaded band its lowest to highest reading, so a short spike inside a layer still shows. Supply-side readings (inlet pressure and flow, filter) are left out. A missing reading is a gap, never zero.</span></p></article>
       <section id="metrics-grid" class="metrics-grid" data-layout="quality-only">
-        <article id="model-card" class="panel chart-card model-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="model.eyebrow">JOB GEOMETRY · EXPERIMENTAL</p><h2 data-i18n="model.title">3D preview</h2></div><strong id="model-label">not available</strong></div><div id="model-stage" class="model-stage" data-state="absent"><p id="model-empty" class="model-empty">The parts from the printer’s job file will appear here, cut at the selected layer and shaded by each layer’s result. Their geometry is not published to this site yet.</p><div id="model-controls" class="model-controls" hidden><button type="button" id="model-zoom-in" aria-label="Zoom in" data-i18n-aria="model.zoom_in">+</button><button type="button" id="model-zoom-out" aria-label="Zoom out" data-i18n-aria="model.zoom_out">−</button><button type="button" id="model-reset" aria-label="Reset view" data-i18n-aria="model.reset">⟲</button></div></div><div id="model-legend" class="chart-legend model-legend" hidden></div><p id="model-caption" class="chart-note model-caption" hidden></p></article>
         <article class="panel chart-card quality-chart-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="quality.eyebrow">MEASURED PER LAYER</p><h2 data-i18n="quality.title">Defect area</h2></div><strong id="defect-label">--</strong></div><div id="defect-legend" class="chart-legend"></div><canvas id="defect-chart" height="168" aria-label="Defect area chart" data-i18n-aria="quality.aria"></canvas><p id="defect-note" class="chart-note"></p></article>
-        <article id="argon-chart-card" class="panel chart-card argon-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="argon_chart.eyebrow">CAPTURED WITH LAYER</p><h2 data-i18n="argon_chart.title">Argon channels</h2></div><strong id="argon-label">--</strong></div><div id="argon-legend" class="chart-legend"></div><canvas id="argon-chart" height="168" aria-label="Argon snapshot chart" data-i18n-aria="argon_chart.aria"></canvas><p class="chart-note" data-i18n="argon_chart.note">Values are never interpolated. On a build longer than this chart is wide, each pixel column shows the highest and lowest reading in it, and becomes a gap only where the whole column was unreadable.</p></article>
+        <article id="argon-chart-card" class="panel chart-card argon-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="argon_chart.eyebrow">CAPTURED WITH LAYER</p><h2 data-i18n="argon_chart.title">Argon channels</h2></div><strong id="argon-label">--</strong></div><div id="argon-legend" class="chart-legend argon-legend"></div><canvas id="argon-chart" height="168" aria-label="Argon snapshot chart" data-i18n-aria="argon_chart.aria"></canvas><p id="argon-runway" class="argon-runway" data-state="muted">Argon left: --</p><p class="chart-note" data-i18n="argon_chart.note">Values are never interpolated. On a build longer than this chart is wide, each pixel column shows the highest and lowest reading in it, and becomes a gap only where the whole column was unreadable.</p></article>
         <article id="scan-chart-card" class="panel chart-card scan-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="scan_chart.eyebrow">PRINTER TIMING</p><h2 data-i18n="scan_chart.title">Time per layer</h2></div><strong id="scan-label">--</strong></div><div id="scan-legend" class="chart-legend"></div><canvas id="scan-chart" height="168" aria-label="Time per layer chart" data-i18n-aria="scan_chart.aria"></canvas><p class="chart-note" data-i18n="scan_chart.note">Measured scan: previous layer’s after-recoat photo to this layer’s after-exposure photo, live watch only. Plan: the job file. Cycle: between consecutive layers’ captures. Layers planned at 0 s (nothing to expose) are skipped; other gaps are not recorded, never zero. The axis is capped at the 98th percentile.</p></article>
       </section>
       <section class="session-maintenance" aria-label="Session storage" data-i18n-aria="delete.aria">
