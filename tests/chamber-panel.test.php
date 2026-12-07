@@ -31,14 +31,19 @@ if (($argv[1] ?? '') === '--render') {
 $empty = renderChamberPage(null);
 $notice = strpos($empty, 'id="notice"');
 $grid = strpos($empty, 'class="selected-grid"');
+$model = strpos($empty, 'id="model-card"');
 $chamber = strpos($empty, 'id="chamber-live"');
 $viewer = strpos($empty, 'class="panel viewer-card"');
 $evidence = strpos($empty, 'class="panel evidence-card"');
+$log = strpos($empty, 'id="chamber-log-card"');
 if (strpos($empty, 'data-stream-url=""') === false
-    || $notice === false || $grid === false || $chamber === false
-    || $viewer === false || $evidence === false
-    // The notice sits under the camera, inside the grid, not in a row above it.
-    || !($grid < $chamber && $chamber < $notice && $notice < $viewer && $viewer < $evidence)) {
+    || $notice === false || $grid === false || $model === false || $chamber === false
+    || $viewer === false || $evidence === false || $log === false
+    // The 3D preview leads the grid, the notice under it, not in a row above;
+    // the camera is part of the selected layer's card, after its verdict.
+    || !($grid < $model && $model < $notice && $notice < $viewer && $viewer < $evidence
+        && $evidence < $chamber && $chamber < $log)
+    || substr_count($empty, 'id="model-card"') !== 1) {
     throw new RuntimeException('unconfigured panel is missing or misplaced');
 }
 $url = 'https://live.example.com/chamber/player.html';

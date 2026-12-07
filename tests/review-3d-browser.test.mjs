@@ -181,17 +181,37 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     assert.deepEqual(geometryRequests[0], { monitor_instance_id: monitor, session_id: '4' });
     // The top of layer 2354: its bottom at 94.12 mm plus one 0.04 mm layer.
     assert.equal(await page.locator('#model-label').textContent(), 'layer 2354 · z 94.16 mm');
+    // The description is not on the card: it is read out with the stage and
+    // is the heading's hover title. How to work the view is a corner of it.
     const caption = await page.locator('#model-caption').textContent();
     assert.match(caption, /^Job fixture-job: parts only, supports hidden\. This is the job’s plan, not the part as built/);
     assert.match(caption, / 432 triangles\./);
     assert.doesNotMatch(caption, /approximate/, 'the fixture’s layers are evenly spaced');
+    assert.doesNotMatch(caption, /Drag to turn/, 'the hint is not part of the description');
+    assert.equal(await page.locator('#model-caption').evaluate(node => node.getBoundingClientRect().width <= 1), true, 'the description is not shown');
+    assert.equal(await page.locator('#model-card .chart-heading').getAttribute('title'), caption);
+    assert.equal(await page.locator('#model-stage').getAttribute('aria-describedby'), 'model-caption');
+    const stageBox = await page.locator('#model-stage').boundingBox();
+    const hintBox = await page.locator('#model-hint').boundingBox();
+    const legendBox = await page.locator('#model-legend').boundingBox();
+    assert.equal(await page.locator('#model-hint').textContent(), 'Drag to turn; Ctrl + wheel or the buttons to zoom; double-click to reset.');
+    assert.ok(hintBox.x + hintBox.width > stageBox.x + stageBox.width - 12 && hintBox.y + hintBox.height > stageBox.y + stageBox.height - 12, 'the hint sits in the stage’s bottom-right corner');
+    assert.ok(legendBox.x < stageBox.x + 12 && legendBox.y < stageBox.y + 12, 'the colour key sits in the stage’s top-left corner');
+    const swatches = await page.locator('#model-legend span').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x));
+    assert.ok(swatches.every(x => Math.abs(x - swatches[0]) < 1), 'the colour key is one column');
     assert.deepEqual(await page.locator('#model-legend span').allTextContents(), [
       'Normal', 'No layer published', 'No verdict', 'Info', 'Warning', 'Critical', 'Selected layer', 'Not yet printed',
     ]);
     assert.equal(await page.locator('#model-controls').isVisible(), true);
+    // Top left of the page, where the camera was: level with the viewer
+    // beside it, and as tall as the viewer leaves it over the notice and the
+    // selected layer's card.
     const card = await page.locator('#model-card').boundingBox();
-    const quality = await page.locator('.quality-chart-card').boundingBox();
-    assert.ok(card.x < quality.x && card.width > 500, '3D card fills the left half beside the charts');
+    const viewer = await page.locator('.viewer-card').boundingBox();
+    const notice = await page.locator('#notice').boundingBox();
+    assert.ok(card.x < viewer.x && Math.abs(card.y - viewer.y) < 2 && card.width > 450, '3D card leads the side column beside the viewer');
+    assert.ok(notice.y > card.y + card.height && card.height > 400, '3D card fills the column above the notice');
+    assert.equal(await page.locator('.selected-grid > #model-card').count(), 1);
     if (process.env.REVIEW_SCREENSHOTS) {
       await page.locator('#model-card').screenshot({ path: join(process.env.REVIEW_SCREENSHOTS, 'review-3d-latest.png') });
     }
@@ -251,8 +271,10 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     const turned = await canvasImage(page);
     await page.locator('#model-zoom-in').click();
     await until(() => canvasImage(page), image => image !== turned, 'the zoom button zoomed');
-    // A plain wheel scrolls the page; it is not taken for zoom. Focusing the
-    // canvas scrolled the page down, so the wheel goes up.
+    // A plain wheel scrolls the page; it is not taken for zoom. The card is
+    // at the top of the page, so the page is taken down a little first and
+    // the wheel goes up, with the canvas still under the pointer.
+    await page.evaluate(() => window.scrollTo(0, 150));
     await page.locator('.model-canvas').hover();
     const zoomed = await canvasImage(page);
     const scrolled = await page.evaluate(() => window.scrollY);

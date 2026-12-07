@@ -152,6 +152,7 @@ const select = el('session-select');
 const notice = el('notice');
 const filmstrip = el('filmstrip');
 const followToggle = el('follow-toggle');
+const selectedGrid = document.querySelector('.selected-grid');
 const stage = el('stage');
 const viewport = el('stage-viewport');
 const stageImage = el('stage-image');
@@ -914,9 +915,11 @@ function resolveStageAspect() {
   return null;
 }
 
+// On the grid rather than the stage: the viewer's column is sized from the
+// same ratio, so the stage fills it at full height with no dark bands.
 function applyStageAspect() {
   const aspect = resolveStageAspect();
-  stage.style.setProperty('--stage-aspect', aspect ? String(aspect) : '4 / 3');
+  selectedGrid.style.setProperty('--stage-aspect', aspect ? String(aspect) : '4 / 3');
 }
 
 function applyTransform() {
@@ -1756,13 +1759,23 @@ function playTick() {
 
 /**
  * The views that point at the selected layer and cost no layout: the charts'
- * marker (a cached bitmap blitted back plus one line each) and the 3D cut (a
- * uniform and at most one redraw per frame). A drag or playback moves them
- * with the frame; the sidebar and decision panel still wait for it to stop.
+ * marker (a cached bitmap blitted back plus one line each), the argon card's
+ * readout (a few text nodes) and the 3D cut (a uniform and at most one redraw
+ * per frame). A drag or playback moves them with the frame; the layer card
+ * and decision panel still wait for it to stop.
  */
 function followSelectionCheaply() {
   drawChartSelection();
+  renderArgonReadout();
   updateModelCut();
+}
+
+/** Everything a drag moves frame by frame, whichever strip or chart it is on. */
+function previewSelection() {
+  renderStage();
+  positionPlayhead();
+  markSelectedChip();
+  followSelectionCheaply();
 }
 
 playToggle.addEventListener('click', () => setPlaying(!(state.playing && state.playDirection > 0), 1));
@@ -1928,21 +1941,18 @@ function renderSidebar() {
   const stats = el('layer-stats');
   const summary = el('layer-summary');
   const title = el('layer-title');
-  const argon = el('argon-state');
   const severityBadge = el('layer-severity');
   const reason = el('analysis-reason');
-  const combinedLabel = el('argon-combined');
-  renderRunway();
+  // The argon snapshot is read out on the argon card, beside its chart.
+  renderArgonReadout();
   if (!layer) {
     facts.innerHTML = '';
     stats.innerHTML = '';
     summary.innerHTML = '';
     title.textContent = t('selected.none');
-    argon.textContent = t('argon.unavailable');
     severityBadge.textContent = t('unknown');
     severityBadge.className = 'severity-badge severity-unknown';
     reason.textContent = t('selected.prompt');
-    combinedLabel.textContent = '--';
     return;
   }
   title.textContent = t('layer', { index: layer.index });
@@ -2022,11 +2032,16 @@ function renderSidebar() {
       tone: frontState === 2 || frontState === 3 ? 'warning' : '',
     });
   }
-  stats.style.setProperty('--stat-count', String(statValues.length));
-  stats.innerHTML = statValues.map(({ label, value, note, missing, tone }) => (
-    `<div class="layer-stat${missing ? ' is-missing' : ''}${tone ? ` is-${tone}` : ''}"><span>${escaped(label)}</span>`
-    + `<b>${escaped(value ?? t('unknown'))}</b>${note ? `<small>${escaped(note)}</small>` : ''}</div>`
-  )).join('');
+  // Rows of three; four tiles make two rows of two rather than three and one.
+  stats.style.setProperty('--stat-columns', String(statValues.length === 4 ? 2 : Math.min(3, statValues.length)));
+  // A third of the card cuts a long value or note short, so the whole tile
+  // is in its hover title.
+  stats.innerHTML = statValues.map(({ label, value, note, missing, tone }) => {
+    const shown = value ?? t('unknown');
+    const whole = escaped([`${label}: ${shown}`, note].filter(Boolean).join(' · ')).replace(/"/g, '&quot;');
+    return `<div class="layer-stat${missing ? ' is-missing' : ''}${tone ? ` is-${tone}` : ''}" title="${whole}"><span>${escaped(label)}</span>`
+      + `<b>${escaped(shown)}</b><small>${note ? escaped(note) : ''}</small></div>`;
+  }).join('');
   // How long the printer spent exposing this layer, straight after when it was
   // captured. The metrics come with the detail, so it waits for that.
   const scan = layerScanTime(metrics);
@@ -2048,31 +2063,61 @@ function renderSidebar() {
   const rows = values => values.map(([key, value, hint]) => (
     `<dt>${escaped(key)}</dt><dd${hint ? ` title="${escaped(hint).replace(/"/g, '&quot;')}"` : ''}>${escaped(value ?? t('unknown'))}</dd>`
   )).join('');
-  summary.innerHTML = rows(summaryValues);
+  // One wrapped line of pairs, each pair kept together, rather than a ruled
+  // row apiece.
+  summary.innerHTML = summaryValues.map(value => `<div>${rows([value])}</div>`).join('');
   facts.innerHTML = rows(technicalValues);
-  const channels = layer.argon_snapshot.channels || [];
-  const combined = layer.argon_snapshot.combined || {};
-  combinedLabel.textContent = combined.value == null
-    ? valueLabel(combined.state)
-    : `${numeric(combined.value)} ${combined.units || ''}`;
-  argon.replaceChildren();
-  if (!channels.length) {
-    argon.textContent = t('argon.none');
-    return;
+}
+
+/**
+ * The selected layer's argon snapshot, on the argon card.
+ *
+ * The combined reserve is the card's pill, named for its layer because the
+ * pills beside it report the build's latest; each channel's reading sits in
+ * the legend beside its colour, with how old the gauge reading was in its
+ * title. Cheap enough to run on every frame of a drag.
+ */
+function renderArgonReadout() {
+  const label = el('argon-label');
+  const chosen = selected();
+  if (!chosen) { label.textContent = '--'; label.title = ''; }
+  const layer = detailed(chosen) || chosen;
+  const snapshot = layer?.argon_snapshot || {};
+  const combined = snapshot.combined || {};
+  const byChannel = new Map((snapshot.channels || []).map(channel => [channel.channel, channel]));
+  if (chosen) {
+    const reading = combined.value == null
+      ? valueLabel(combined.state || 'unknown')
+      : `${numeric(combined.value)} ${combined.units || series().units || ''}`.trimEnd();
+    label.textContent = `L${chosen.index} · ${reading}`;
+    label.title = t('argon.title');
   }
-  for (const channel of channels) {
-    const row = document.createElement('div');
-    row.className = `argon-row ${channel.value == null ? 'is-missing' : ''}`;
-    row.style.setProperty('--channel-color', channelColors[(channel.channel - 1) % channelColors.length]);
-    const dot = document.createElement('span'); dot.className = 'channel-dot';
-    const label = document.createElement('span');
-    // The index knows the reading; how old it was arrives with the detail.
-    label.textContent = `${t('argon.channel', { channel: channel.channel })} / ${waiting ? t('argon.age_loading') : ageLabel(channel.age_ms)}`;
-    const value = document.createElement('strong');
-    const units = channel.units || combined.units || '';
-    value.textContent = channel.value == null ? valueLabel(channel.reading_status) : `${numeric(channel.value)} ${units}`.trimEnd();
-    row.append(dot, label, value);
-    argon.append(row);
+  const waiting = Boolean(chosen) && !detailLoaded(chosen);
+  for (const entry of el('argon-legend').querySelectorAll('span[data-channel]')) {
+    const value = entry.querySelector('b');
+    if (!value) continue;
+    const channel = byChannel.get(Number(entry.dataset.channel));
+    const name = t('argon.channel', { channel: entry.dataset.channel });
+    // A channel this layer did not record (switched off, say) is dimmed with
+    // no value; one it recorded but could not read is a warning.
+    entry.classList.toggle('is-absent', Boolean(chosen) && !channel);
+    if (!chosen) {
+      value.textContent = '';
+      entry.classList.remove('is-unread');
+      entry.title = '';
+    } else if (!channel) {
+      value.textContent = '';
+      entry.classList.remove('is-unread');
+      entry.title = `${name}: ${t('chart.tooltip_not_reported')}`;
+    } else {
+      const units = channel.units || combined.units || series().units || '';
+      value.textContent = channel.value == null
+        ? valueLabel(channel.reading_status)
+        : `${numeric(channel.value)} ${units}`.trimEnd();
+      entry.classList.toggle('is-unread', channel.value == null);
+      // The index knows the reading; how old it was arrives with the detail.
+      entry.title = `${name} / ${waiting ? t('argon.age_loading') : ageLabel(channel.age_ms)}`;
+    }
   }
 }
 
@@ -2621,10 +2666,7 @@ function scrubTo(index, clientX) {
       // so a fast drag is not re-laying out the whole page each frame. The
       // severity strip is a function of the layers, not of the selection, so
       // the drag moves the playhead over a bitmap that is already drawn.
-      renderStage();
-      positionPlayhead();
-      markSelectedChip();
-      followSelectionCheaply();
+      previewSelection();
     }
   });
 }
@@ -3363,9 +3405,9 @@ function renderArgonChart() {
   const surface = canvasContext('#argon-chart');
   const { context, width, height } = surface;
   const byChannel = series().argon;
-  const label = el('argon-label');
   const legend = el('argon-legend');
   legend.replaceChildren();
+  renderRunway();
   let low = Infinity;
   let high = -Infinity;
   for (const points of byChannel.values()) {
@@ -3375,12 +3417,15 @@ function renderArgonChart() {
       if (value > high) high = value;
     }
   }
-  if (low === Infinity) { label.textContent = t('unknown'); keepChartBase('#argon-chart', surface); return; }
-  const units = series().units;
-  label.textContent = `${numeric(low)}-${numeric(high)} ${units}`.trim();
   for (const channel of byChannel.keys()) {
-    legend.append(legendEntry(t('argon_chart.channel', { channel }), channelColors[(channel - 1) % channelColors.length]));
+    const entry = legendEntry(t('argon_chart.channel', { channel }), channelColors[(channel - 1) % channelColors.length]);
+    entry.dataset.channel = String(channel);
+    entry.append(document.createElement('b'));
+    legend.append(entry);
   }
+  renderArgonReadout();
+  if (low === Infinity) { keepChartBase('#argon-chart', surface); return; }
+  const units = series().units;
   // A floor on the span: two gauges holding one steady pressure would otherwise
   // get an axis a hundredth of a unit tall, and draw sensor noise as a cliff.
   const axis = niceTicks(low, high, 4, Math.max(0.05, Math.abs(high) * 0.01));
@@ -3764,10 +3809,8 @@ function syncMetricCards() {
   const { argon, curve, scan } = recordedChannels(state.layers);
   el('argon-chart-card').hidden = !argon;
   el('scan-chart-card').hidden = !scan;
-  const argonPanel = document.querySelector('.argon-panel');
-  if (argonPanel) argonPanel.hidden = !argon;
-  // Named after the chart cards shown, in this order; review.css stacks them
-  // beside the 3D card, which is always there.
+  // Named after the chart cards shown, in this order; review.css sets them
+  // side by side under the printer log.
   const shown = ['quality', argon && 'argon', scan && 'scan'].filter(Boolean);
   el('metrics-grid').dataset.layout = shown.length === 1 ? 'quality-only' : shown.join('-');
   return { argon, curve, scan };
@@ -3909,6 +3952,95 @@ function showChartTooltip(id, clientX) {
   held.tooltip.style.top = `${Math.max(5, canvasBounds.top - cardBounds.top + 5)}px`;
 }
 
+// ---------- scrubbing on a chart ----------
+//
+// A press on any chart scrubs the build as the timeline does: the frame, the
+// playhead, the filmstrip, the 3D cut and every chart's marker follow the
+// pointer frame by frame, and the layer card and the evidence load when it
+// lets go. A click is a scrub that did not move. The chamber log's
+// printer-only stretch past the last camera layer has no images to show, so
+// pointing there moves nothing.
+//
+// A finger is not previewed until it moves sideways or lifts: a chart is also
+// where a thumb lands to scroll the page, and the browser takes a vertical
+// swipe over (pointercancel), which puts the selection back where it was.
+
+let chartScrub = null;
+
+/** The camera layer under the pointer on a chart, or null past the last one. */
+function chartLayerAt(id, clientX) {
+  const canvas = document.querySelector(id);
+  const frame = chartFrames.get(id);
+  const count = frame?.count ?? state.layers.length;
+  if (!canvas || !frame || !count) return null;
+  const bounds = canvas.getBoundingClientRect();
+  return state.layers[chartLayerPosition(clientX - bounds.left, frame.left, frame.plotWidth, count)] || null;
+}
+
+function chartScrubTo(layer) {
+  if (!chartScrub || !layer) return;
+  chartScrub.target = layer.id;
+  if (chartScrub.frame) return;
+  chartScrub.frame = requestAnimationFrame(() => {
+    if (!chartScrub) return;
+    chartScrub.frame = 0;
+    if (chartScrub.target == null || chartScrub.target === state.selectedId) return;
+    state.selectedId = chartScrub.target;
+    // The timeline may be zoomed onto another stretch of the build; it slides
+    // to keep its playhead on the layer, as a drag along it would.
+    keepSelectionVisible();
+    previewSelection();
+  });
+}
+
+function startChartScrub(id, canvas, event) {
+  if (chartScrub || !state.layers.length) return;
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  try {
+    canvas.setPointerCapture(event.pointerId);
+  } catch {
+    // A pointer the engine no longer considers active: the drag still works
+    // inside the chart, it just ends at the chart's edge.
+  }
+  // Stops a mouse drag selecting the page's text. A finger is left alone so
+  // that the page can still scroll under it.
+  if (event.pointerType === 'mouse') event.preventDefault();
+  if (state.playing) setPlaying(false);
+  state.scrubbing = true;
+  chartScrub = { id, canvas, pointerId: event.pointerId, before: state.selectedId, target: null, frame: 0, touch: event.pointerType !== 'mouse' };
+  if (!chartScrub.touch) chartScrubTo(chartLayerAt(id, event.clientX));
+}
+
+/** Let go: commit to the layer reached, or, cancelled, go back to where it began. */
+function endChartScrub(event, commit) {
+  const scrub = chartScrub;
+  if (!scrub || scrub.pointerId !== event.pointerId) return;
+  if (commit) {
+    const layer = chartLayerAt(scrub.id, event.clientX);
+    if (layer) scrub.target = layer.id;
+  }
+  chartScrub = null;
+  if (scrub.frame) cancelAnimationFrame(scrub.frame);
+  state.scrubbing = false;
+  try {
+    if (scrub.canvas.hasPointerCapture?.(event.pointerId)) scrub.canvas.releasePointerCapture(event.pointerId);
+  } catch {
+    // Releasing a capture that was never granted is not a failure worth having.
+  }
+  const layer = commit && scrub.target != null ? state.layers.find(item => item.id === scrub.target) : null;
+  if (layer) { activateLayer(layer); return; }
+  if (state.selectedId !== scrub.before && state.layers.some(item => item.id === scrub.before)) {
+    state.selectedId = scrub.before;
+    renderSelection();
+  }
+}
+
+// The canvas normally holds the pointer until release. Where capture was
+// refused, a release outside the chart still ends the drag here, so the page
+// never stays in a scrub that stops it polling for new layers.
+window.addEventListener('pointerup', event => endChartScrub(event, true));
+window.addEventListener('pointercancel', event => endChartScrub(event, false));
+
 function wireChartTooltip(id) {
   const canvas = document.querySelector(id);
   chartTooltipElements(id, canvas);
@@ -3916,37 +4048,31 @@ function wireChartTooltip(id) {
     const held = chartTooltips.get(id);
     held.activePointer = event.pointerId;
     showChartTooltip(id, event.clientX);
+    startChartScrub(id, canvas, event);
   });
   canvas.addEventListener('pointermove', event => {
     const held = chartTooltips.get(id);
     if (event.pointerType === 'mouse' || held.activePointer === event.pointerId) {
       showChartTooltip(id, event.clientX);
     }
+    if (chartScrub?.id === id && chartScrub.pointerId === event.pointerId) {
+      chartScrubTo(chartLayerAt(id, event.clientX));
+    }
   });
   canvas.addEventListener('pointerup', event => {
     const held = chartTooltips.get(id);
     if (held.activePointer === event.pointerId) held.activePointer = null;
     if (event.pointerType === 'mouse') hideChartTooltip(id);
+    endChartScrub(event, true);
   });
   canvas.addEventListener('pointerleave', event => {
     if (event.pointerType === 'mouse') hideChartTooltip(id);
   });
-  canvas.addEventListener('pointercancel', () => {
+  canvas.addEventListener('pointercancel', event => {
     const held = chartTooltips.get(id);
     held.activePointer = null;
     hideChartTooltip(id);
-  });
-  // A click picks the layer under the pointer for the main view, as the
-  // filmstrip does. The chamber log's printer-only stretch past the last
-  // camera layer has no images to show, so a click there changes nothing.
-  canvas.addEventListener('click', event => {
-    const frame = chartFrames.get(id);
-    const count = frame?.count ?? state.layers.length;
-    if (!frame || !count) return;
-    const bounds = canvas.getBoundingClientRect();
-    const position = chartLayerPosition(event.clientX - bounds.left, frame.left, frame.plotWidth, count);
-    const layer = state.layers[position];
-    if (layer) activateLayer(layer);
+    endChartScrub(event, false);
   });
 }
 
@@ -4020,6 +4146,8 @@ const modelLabel = el('model-label');
 const modelEmpty = el('model-empty');
 const modelCaption = el('model-caption');
 const modelLegend = el('model-legend');
+const modelHint = el('model-hint');
+const modelHeading = el('model-card').querySelector('.chart-heading');
 const modelControls = el('model-controls');
 const model = {
   status: 'absent',
@@ -4160,6 +4288,8 @@ function renderModel() {
   modelControls.hidden = !ready;
   modelLegend.hidden = !ready;
   modelCaption.hidden = !ready;
+  modelHint.hidden = !ready;
+  if (!ready) modelHeading.title = '';
   const messages = {
     absent: t('model.empty'),
     loading: t('model.loading'),
@@ -4175,12 +4305,16 @@ function renderModel() {
   const triangles = model.geometry.parts.reduce((sum, part) => sum + part.triangles, 0)
     .toLocaleString(localeFor(language));
   const cell = header.simplification?.cell_mm;
+  // What the picture is and is not -- the job's plan, not the part as built --
+  // stays with it, but out of the way: read out with the stage, and the
+  // heading's hover title. The controls are a corner of the stage itself.
   modelCaption.textContent = [
     t('model.caption', { job: header.job_name || model.info?.job_name || '?' }),
     cell ? t('model.simplified', { cell: cell.toLocaleString(localeFor(language)), triangles }) : t('model.exact', { triangles }),
     model.uniform ? '' : t('model.nonuniform'),
-    t('model.hint'),
   ].filter(Boolean).join(' ');
+  modelHeading.title = modelCaption.textContent;
+  modelHint.textContent = t('model.hint');
   const entries = [
     ...MODEL_RANKS.map(rank => [`model.legend.${rank}`, `--model-${rank.replace('_', '-')}`, '']),
     ['model.legend.current', '--model-ring', ''],
@@ -4225,6 +4359,15 @@ themeToggle.addEventListener('click', () => setTheme(theme === 'dark' ? 'light' 
 window.addEventListener('hashchange', () => { applyHash().catch(error => setNotice(error.message, true)); });
 
 new ResizeObserver(() => { renderScrubber(); renderNavigator(); }).observe(scrubber);
+// The layer card holds its verdict and the camera side by side only where the
+// side column is wide enough for both; narrower, it spans the page under the
+// viewer (review.css, .is-narrow-side). Measured on the 3D card, whose width
+// is the side column's in either arrangement, so the switch cannot feed back
+// on itself.
+new ResizeObserver(() => {
+  const below = Number.parseFloat(getComputedStyle(selectedGrid).getPropertyValue('--side-stack-below')) || 0;
+  selectedGrid.classList.toggle('is-narrow-side', el('model-card').getBoundingClientRect().width < below);
+}).observe(el('model-card'));
 
 window.addEventListener('resize', () => {
   if (state.layers.length) { renderScrubber(); renderFilmstrip(); renderDefectChart(); renderArgonChart(); renderScanChart(); }

@@ -191,15 +191,31 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       const stats = page.locator('#layer-stats .layer-stat');
       assert.equal(await stats.count(), 5);
       assert.deepEqual(await stats.locator('span').allTextContents(), ['Deficit area', 'Unrenewed', 'Confidence', 'State', 'Dark curve']);
-      const statBoxes = await stats.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
-      assert.ok(statBoxes.every(box => Math.abs(box.y - statBoxes[0].y) < 1), 'layer stats stay on one row');
-      assert.equal(await page.locator('#layer-stats').evaluate(node => node.scrollWidth <= node.clientWidth), true, 'the stats row fits its panel');
+      // Measured once the layer's detail has landed (the scan time needs it)
+      // and in one evaluation: the sidebar re-renders when the detail
+      // arrives, and a measurement split across that would read the replaced
+      // tiles as detached, zero-sized boxes.
+      await page.locator('#layer-summary dd', { hasText: '≈ 8m 46s' }).waitFor();
+      const statBoxes = await page.evaluate(() => [...document.querySelectorAll('#layer-stats .layer-stat')].map(node => node.getBoundingClientRect().toJSON()));
+      // Rows of three, beside the camera on a desktop: five tiles make two rows.
+      assert.ok(statBoxes.slice(0, 3).every(box => Math.abs(box.y - statBoxes[0].y) < 1), 'three tiles to a row');
+      assert.ok(statBoxes.slice(3).every(box => Math.abs(box.y - statBoxes[3].y) < 1) && statBoxes[3].y > statBoxes[0].y,
+        `the rest on a second row at ${width} px: ${JSON.stringify(statBoxes.map(box => [Math.round(box.x), Math.round(box.y), Math.round(box.width)]))} ${await page.locator('#layer-stats').getAttribute('style')}`);
+      assert.equal(await page.locator('#layer-stats').evaluate(node => node.scrollWidth <= node.clientWidth), true, 'the stats fit their panel');
+      assert.match(await stats.nth(1).getAttribute('title'), /^Unrenewed: 0\.01% · conf 0\.90$/, 'a cut-short tile is whole in its title');
       assert.equal(await stats.nth(1).locator('b').textContent(), '0.01%');
       assert.equal(await stats.nth(1).locator('small').textContent(), 'conf 0.90');
       await page.locator('#delete-session-open').click();
       assert.match(await page.locator('#delete-session-description').textContent(), /Fixture build/);
       await page.locator('#delete-session-cancel').click();
       assert.deepEqual(await page.locator('#layer-summary dt').allTextContents(), ['Captured', 'Scan time', 'Status']);
+      // One wrapped line of pairs, not a ruled row apiece.
+      const pairs = await page.locator('#layer-summary > div').evaluateAll(nodes => nodes.map(node => {
+        const [term, value] = [...node.children].map(child => child.getBoundingClientRect());
+        return Math.abs(term.top - value.top) < 3 && value.left > term.left;
+      }));
+      assert.deepEqual(pairs, [true, true, true], 'each label sits beside its value');
+      assert.equal(await page.locator('#layer-summary dd').first().evaluate(node => getComputedStyle(node).borderBottomWidth), '0px', 'no ruled rows');
       const scanTime = page.locator('#layer-summary dd').nth(1);
       assert.equal(await scanTime.textContent(), '≈ 8m 46s (plan 8m 32s)');
       assert.match(await scanTime.getAttribute('title'), /after-recoat photo/);
@@ -218,18 +234,26 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.equal(await page.locator('#timeline-count').count(), 0);
       assert.equal(await page.locator('.keyboard-hint').count(), 0);
       // Nothing sits over the frame; position and elapsed ride in the
-      // selected layer's kicker, and the notice sits under the camera.
+      // selected layer's kicker, and the notice sits under the 3D preview.
       assert.equal(await page.locator('#stage-hint').count(), 0);
       assert.match(await page.locator('#layer-position').textContent(), /^600\/600 · \+9h 59m/);
       assert.equal(await page.locator('#layer-view-note').textContent(), '');
       assert.equal(await page.locator('.selected-grid > #notice').count(), 1);
       if (width > 760) {
-        const camera = await page.locator('#chamber-live').boundingBox();
+        const model = await page.locator('#model-card').boundingBox();
         const notice = await page.locator('#notice').boundingBox();
         const viewer = await page.locator('.viewer-card').boundingBox();
-        assert.ok(notice.y > camera.y + camera.height - 1 && notice.x + notice.width <= viewer.x, 'notice sits under the camera, beside the viewer');
-        assert.ok(Math.abs(camera.y - viewer.y) < 1, 'camera and viewer start level: no notice row above them');
+        assert.ok(notice.y > model.y + model.height - 1 && notice.x + notice.width <= viewer.x, 'notice sits under the 3D preview, beside the viewer');
+        assert.ok(Math.abs(model.y - viewer.y) < 1, '3D preview and viewer start level: no notice row above them');
       }
+      // The argon snapshot moved to the argon card: the selected layer's
+      // combined reserve in its pill, each channel's reading in the legend.
+      assert.equal(await page.locator('.evidence-card .argon-panel, #argon-state, #argon-combined').count(), 0, 'no argon block in the layer card');
+      assert.equal(await page.locator('#argon-label').textContent(), 'L2354 · 7.50 MPa');
+      assert.deepEqual(await page.locator('#argon-legend span').allTextContents(), ['CH 17.09 MPa', 'CH 20.05 MPa']);
+      assert.equal(await page.locator('#argon-legend span[data-channel="1"]').getAttribute('title'), 'Channel 1 / 7.0 s');
+      assert.match(await page.locator('#argon-runway').textContent(), /^Argon left: /);
+      assert.equal(await page.locator('#argon-runway').evaluate(node => node.closest('.chart-card')?.id), 'argon-chart-card');
       assert.deepEqual(
         await page.locator('.transport button').evaluateAll(nodes => nodes.map(node => node.id)),
         ['finding-back', 'step-back', 'play-back', 'play-toggle', 'step-forward', 'finding-forward'],
@@ -266,7 +290,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       const defect = await page.locator('#defect-chart').boundingBox();
       const argon = await page.locator('#argon-chart').boundingBox();
       const scan = await page.locator('#scan-chart').boundingBox();
-      const modelCard = await page.locator('#model-card').boundingBox();
+      const defectCard = await page.locator('.quality-chart-card').boundingBox();
       const scanCard = await page.locator('#scan-chart-card').boundingBox();
       const grid = await page.locator('#metrics-grid').boundingBox();
       const chamberLog = await page.locator('#chamber-log-chart').boundingBox();
@@ -283,22 +307,21 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.match(await page.locator('#chamber-log-age').textContent(), /^Last log reading .*2026.*\.$/, 'an ended build is dated, not aged');
       assert.equal(await page.locator('#chamber-log-age').getAttribute('data-state'), 'fresh');
       assert.deepEqual(chamberQueries[0], { monitor_instance_id: monitor, session_id: '4' });
-      if (width > 980) {
-        // The 3D card is the left half at the charts' full height; the three
-        // charts stack in the right half.
-        assert.ok(Math.abs(modelCard.x - grid.x) < 1, '3D card on the left');
-        assert.ok(Math.abs(modelCard.width - (grid.width - 10) / 2) < 2, `3D card is half the grid at ${width} px`);
-        assert.ok(defect.x > modelCard.x + modelCard.width, 'charts sit right of the 3D card');
-        assert.ok(Math.abs(defect.x - argon.x) < 1 && Math.abs(argon.x - scan.x) < 1, 'charts share the right column');
-        assert.ok(argon.y > defect.y + defect.height && scan.y > argon.y + argon.height, 'charts stack top to bottom');
-        assert.ok(Math.abs((modelCard.y + modelCard.height) - (scanCard.y + scanCard.height)) < 2, '3D card spans the charts');
-        assert.ok(defect.height > argon.height + 30, 'the defect chart is taller for its curve lane');
-        assert.ok(Math.abs(argon.height - scan.height) < 1, 'argon and time canvases are the same height');
+      assert.equal(await page.locator('#metrics-grid #model-card').count(), 0, 'the 3D card left the chart grid');
+      // Every chart canvas in the grid is one height, so plots side by side share a baseline.
+      assert.ok(Math.abs(defect.height - argon.height) < 1 && Math.abs(argon.height - scan.height) < 1, 'chart canvases are one height');
+      if (width >= 1280) {
+        // Three across under the printer log.
+        assert.ok(Math.abs(defect.y - argon.y) < 1 && Math.abs(argon.y - scan.y) < 1, 'charts share one row');
+        assert.ok(defect.x < argon.x && argon.x < scan.x, 'charts in source order');
+        assert.ok(Math.abs(defectCard.x - grid.x) < 1 && Math.abs((scanCard.x + scanCard.width) - (grid.x + grid.width)) < 1, 'the row spans the grid');
+      } else if (width > 980) {
+        // The defect chart takes a row; argon and timing share the next.
+        assert.ok(Math.abs(defectCard.width - grid.width) < 1, 'defect chart spans the row');
+        assert.ok(argon.y > defect.y + defect.height && Math.abs(argon.y - scan.y) < 1 && argon.x < scan.x, 'argon and timing side by side under it');
       } else {
-        // One column: the 3D card first, then the charts in order.
-        assert.ok(modelCard.y + modelCard.height < defect.y, '3D card above the charts');
         assert.ok(defect.y < argon.y && argon.y < scan.y, 'charts in source order');
-        assert.ok(Math.abs(modelCard.width - grid.width) < 2, '3D card takes the full width');
+        assert.ok(Math.abs(defectCard.width - grid.width) < 2, 'one column');
       }
       // Something was drawn in the gutter (tick labels) and along the bottom (layer numbers).
       const inked = await page.evaluate(() => ['#defect-chart', '#argon-chart', '#scan-chart', '#chamber-log-chart'].map(id => {
@@ -364,6 +387,43 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       box = await onScreen('#scan-chart');
       await page.mouse.click(box.x + box.width - 2, box.y + box.height * 0.5);
       await page.locator('#layer-title', { hasText: 'Layer 2354' }).waitFor();
+      if (width === 1600) {
+        // A drag on a chart scrubs as the timeline does: the playhead, the
+        // position and the argon readout follow the pointer frame by frame,
+        // the layer card on release, and the page never moves.
+        box = await onScreen('#defect-chart');
+        const dragFrom = await page.evaluate(() => window.scrollY);
+        const frameOf = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.5, { steps: 4 });
+        await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5, { steps: 4 });
+        await frameOf();
+        const reached = (await page.locator('#defect-chart-tooltip strong').textContent()).match(/Layer (\d+)/)[1];
+        assert.match(await page.locator('#layer-title').textContent(), /Layer 2354/, 'the layer card waits for the release');
+        assert.match(await page.locator('#argon-label').textContent(), new RegExp(`^L${reached} · `), 'the argon readout follows the drag');
+        assert.match(await page.locator('#layer-position').textContent(), new RegExp(`^${Number(reached) - 1754}/600`), 'the position follows the drag');
+        assert.equal(await page.locator('#scrubber').getAttribute('aria-valuenow'), String(Number(reached) - 1755), 'the playhead follows the drag');
+        // Out past the chart's left edge: the drag holds on and clamps.
+        await page.mouse.move(box.x - 40, box.y + box.height * 0.5, { steps: 3 });
+        await frameOf();
+        assert.match(await page.locator('#argon-label').textContent(), /^L1755 · /, 'a drag past the edge reaches the first layer');
+        await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5, { steps: 3 });
+        await page.mouse.up();
+        await page.locator('#layer-title', { hasText: `Layer ${reached}` }).waitFor();
+        assert.equal(await page.evaluate(() => window.scrollY), dragFrom, 'a chart drag does not scroll the page');
+        // A finger that starts a scroll on a chart puts the selection back.
+        await page.locator('#defect-chart').dispatchEvent('pointerdown', { pointerId: 31, pointerType: 'touch', isPrimary: true, clientX: box.x + box.width * 0.1, clientY: box.y + box.height * 0.5 });
+        await page.locator('#defect-chart').dispatchEvent('pointermove', { pointerId: 31, pointerType: 'touch', isPrimary: true, clientX: box.x + box.width * 0.12, clientY: box.y + box.height * 0.5 });
+        await frameOf();
+        assert.doesNotMatch(await page.locator('#argon-label').textContent(), new RegExp(`^L${reached} · `), 'a sideways finger scrubs');
+        await page.locator('#defect-chart').dispatchEvent('pointercancel', { pointerId: 31, pointerType: 'touch', isPrimary: true });
+        await frameOf();
+        assert.match(await page.locator('#argon-label').textContent(), new RegExp(`^L${reached} · `), 'a cancelled finger restores the selection');
+        assert.match(await page.locator('#layer-title').textContent(), new RegExp(`Layer ${reached}`));
+        await page.mouse.click(box.x + box.width - 2, box.y + box.height * 0.5);
+        await page.locator('#layer-title', { hasText: 'Layer 2354' }).waitFor();
+      }
       // The spike's layer reports its mean and its range; env. flow is not
       // reported rather than zero, and humidity is not listed.
       await page.locator('#chamber-log-chart').scrollIntoViewIfNeeded();
@@ -532,7 +592,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     assert.deepEqual(await oldPage.locator('#defect-legend span').allTextContents(), ['Deficit area', 'Unrenewed']);
     assert.equal(await oldPage.locator('#model-card').isVisible(), true);
     assert.equal(await oldPage.locator('#chamber-log-card').isVisible(), false, 'no log, no card');
-    assert.equal(await oldPage.locator('.argon-panel').isVisible(), false);
+    assert.equal(await oldPage.locator('#argon-runway').isVisible(), false, 'no argon, no runway');
     // Capture times still give a layer cycle on an older live build, so the
     // time card stays, with both scan series marked as not reported.
     assert.equal(await oldPage.locator('#metrics-grid').getAttribute('data-layout'), 'quality-scan');
