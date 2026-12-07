@@ -18,10 +18,13 @@ final class ReviewRepository
      *  unsummarised ones. */
     public const SUMMARY_VERSION = 5;
 
-    /** At most this many rows are summarised on any one read, so a first
-     *  request against a long history cannot run past the execution limit.
-     *  A session longer than this converges over a few reads. */
-    private const SUMMARY_FILL_LIMIT = 2000;
+    /** Stale rows are re-read from their manifests this many at a time, and
+     *  each chunk is written back before the next is read. A manifest is about
+     *  20 KB, so a chunk holds about 5 MB. Reading them all at once held a
+     *  whole build's manifests in one result: 91 MB for a 5,466-layer session,
+     *  past PHP's memory limit, so the index failed with an empty 500 and,
+     *  dying before the write-back, never got further on the next request. */
+    public const SUMMARY_CHUNK = 250;
 
     public function __construct(private PDO $database)
     {
@@ -186,9 +189,7 @@ final class ReviewRepository
                        p.dark_curve_skeleton_pixels, p.dark_curve_span_px, p.dark_curve_severity,
                        p.dark_curve_roi_context_pixels, p.layer_scan_measured_s, p.layer_scan_planned_s,
                        p.argon_combined_value, p.argon_combined_state, p.argon_units, p.argon_channels_json,
-                       p.preview_sha256,
-                       CASE WHEN p.summary_version IS NULL OR p.summary_version < ' . self::SUMMARY_VERSION . '
-                            THEN p.manifest_json END AS manifest_json
+                       p.preview_sha256
                 FROM publications p
                 WHERE p.status = \'committed\' AND p.monitor_instance_id = :monitor_id'
             . $this->scopeClause($unassigned)
@@ -206,17 +207,23 @@ final class ReviewRepository
         }
         $records = array_reverse($records);
 
-        $layers = [];
-        $pending = [];
+        // Rows summarised in an older shape (or never) are re-read from their
+        // manifests, a chunk at a time, and written back as they go.
+        $stale = [];
         foreach ($records as $row) {
             if ($row['summary_version'] === null || (int) $row['summary_version'] < self::SUMMARY_VERSION) {
-                $summary = self::summaryOfManifest((string) $row['manifest_json']);
-                if (count($pending) < self::SUMMARY_FILL_LIMIT) {
-                    $pending[(int) $row['id']] = $summary;
-                }
-            } else {
-                $summary = self::summaryOfColumns($row);
+                $stale[] = (int) $row['id'];
             }
+        }
+        $refreshed = self::summariseInChunks(
+            $stale,
+            fn (array $ids): array => $this->manifestsById($ids),
+            fn (array $summaries) => $this->rememberSummaries($summaries),
+        );
+
+        $layers = [];
+        foreach ($records as $row) {
+            $summary = $refreshed[(int) $row['id']] ?? self::summaryOfColumns($row);
             $layers[] = [
                 'id' => (int) $row['id'],
                 'run_local_id' => (int) $row['run_local_id'],
@@ -259,8 +266,63 @@ final class ReviewRepository
                     : $basePath . '/api/v1/media/' . $summary['preview_sha256'],
             ];
         }
-        $this->rememberSummaries($pending);
         return ['layers' => $layers, 'truncated' => $truncated];
+    }
+
+    /**
+     * Summaries of stale rows, re-read from their manifests a chunk at a time.
+     *
+     * Only one chunk of manifests is held at once, and each chunk is passed
+     * to `$remember` before the next is fetched, so a request that runs out
+     * of time still leaves its finished chunks written and the next request
+     * starts past them. An id `$fetch` does not return is left out; the
+     * caller falls back to the row's stored columns for it.
+     *
+     * @param list<int> $ids
+     * @param callable(list<int>): array<int, string> $fetch manifest JSON by id
+     * @param callable(array<int, array<string, mixed>>): void $remember
+     * @return array<int, array<string, mixed>> summaries by id
+     */
+    public static function summariseInChunks(
+        array $ids,
+        callable $fetch,
+        callable $remember,
+        int $chunk = self::SUMMARY_CHUNK,
+    ): array {
+        $summaries = [];
+        foreach (array_chunk($ids, max(1, $chunk)) as $part) {
+            $batch = [];
+            foreach ($fetch($part) as $id => $manifest) {
+                $batch[(int) $id] = self::summaryOfManifest($manifest);
+            }
+            $remember($batch);
+            $summaries += $batch;
+        }
+        return $summaries;
+    }
+
+    /**
+     * The stored manifests of these publications, by id.
+     *
+     * @param list<int> $ids
+     * @return array<int, string>
+     */
+    private function manifestsById(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $statement = $this->database->prepare(
+            "SELECT id, manifest_json FROM publications WHERE id IN ({$placeholders})"
+        );
+        $statement->execute(array_values($ids));
+        $manifests = [];
+        while (($row = $statement->fetch(PDO::FETCH_ASSOC)) !== false) {
+            $manifests[(int) $row['id']] = (string) $row['manifest_json'];
+        }
+        $statement->closeCursor();
+        return $manifests;
     }
 
     /**

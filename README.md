@@ -125,6 +125,11 @@ paths are examples only; substitute the cPanel account's actual home path.
    the missing column. Older rows are backfilled from their manifests in the
    same bounded batches (summary version 5); a manifest without the area
    leaves the curve lane empty for that layer rather than guessing a scale.
+   Each version bump makes every row stale at once. The first timeline request
+   for a session re-reads that session's manifests 250 at a time, writing each
+   chunk back before reading the next. Before 2026-12-07 they were read in one
+   result; a 3,557-layer session (71 MB of manifests) then exceeded PHP's
+   memory limit and its timeline answered an empty HTTP 500 on every request.
    Import 014 before deploying the code that reads it: it adds the two tables
    behind the **3D preview** card (`geometry_objects`, `session_geometry`).
    Without it the card's request fails and shows an error, and geometry
