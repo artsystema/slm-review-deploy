@@ -134,6 +134,27 @@ export function areaSeries(layers) {
 }
 
 /**
+ * A dark curve's centerline length as a fraction of the plate width.
+ *
+ * Both inputs are in the detector's working pixels: the length it traced, and
+ * the plate area it analysed (the commissioned bed less its margins). The
+ * square root of that area is the plate's edge in the same pixels, so 1 means
+ * a curve as long as the plate is wide -- 280 mm on the ALFA-280. It is an
+ * approximation: the camera looks at the plate at an angle, so a curve near
+ * the far edge reads a little short and one near the near edge a little long
+ * (roughly +/-10 % of the value on the commissioned rig).
+ *
+ * Null when either input is missing or unusable, never a guessed scale: a
+ * layer published before the area was recorded has no share to show. A traced
+ * length of 0 is a measurement (no curve), and stays 0.
+ */
+export function curvePlateShare(lengthPx, plateAreaPx) {
+  if (typeof lengthPx !== 'number' || !Number.isFinite(lengthPx) || lengthPx < 0) return null;
+  if (typeof plateAreaPx !== 'number' || !Number.isFinite(plateAreaPx) || plateAreaPx <= 0) return null;
+  return lengthPx / Math.sqrt(plateAreaPx);
+}
+
+/**
  * Dark-curve geometry and rule severity aligned to the session timeline.
  * Missing channel data stays null so sessions predating the detector show a
  * gap instead of a fabricated zero-length curve.
@@ -141,6 +162,10 @@ export function areaSeries(layers) {
 export function curveSeries(layers) {
   const finite = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
   return {
+    plate: layers.map(layer => curvePlateShare(
+      layer.analysis?.dark_curve?.skeleton_pixels,
+      layer.analysis?.dark_curve?.roi_context_pixels,
+    )),
     length: layers.map(layer => finite(layer.analysis?.dark_curve?.skeleton_pixels)),
     span: layers.map(layer => finite(layer.analysis?.dark_curve?.span_px)),
     severity: layers.map(layer => finite(layer.analysis?.dark_curve?.severity)),
@@ -925,9 +950,10 @@ export function buildRailHover(layers, total, fraction, slack = 1) {
 
 /**
  * Playback speeds, as multiples of the original pace of one layer per
- * PLAY_INTERVAL_MS. Half speed is the slowest asked for.
+ * PLAY_INTERVAL_MS. Half speed is the slowest asked for, four times the
+ * fastest: a layer every 40 ms, about as quickly as a frame can be looked at.
  */
-export const PLAY_SPEEDS = Object.freeze([0.5, 1, 2]);
+export const PLAY_SPEEDS = Object.freeze([0.5, 1, 2, 4]);
 
 /** A stored or typed speed, or the original pace when it is not one of ours. */
 export function normalizePlaySpeed(value) {
