@@ -1750,7 +1750,19 @@ function playTick() {
   renderStage();
   positionPlayhead();
   markSelectedChip();
+  followSelectionCheaply();
   revealLayerChip(next.id, 'auto');
+}
+
+/**
+ * The views that point at the selected layer and cost no layout: the charts'
+ * marker (a cached bitmap blitted back plus one line each) and the 3D cut (a
+ * uniform and at most one redraw per frame). A drag or playback moves them
+ * with the frame; the sidebar and decision panel still wait for it to stop.
+ */
+function followSelectionCheaply() {
+  drawChartSelection();
+  updateModelCut();
 }
 
 playToggle.addEventListener('click', () => setPlaying(!(state.playing && state.playDirection > 0), 1));
@@ -2605,13 +2617,14 @@ function scrubTo(index, clientX) {
     showBubble(target.index, target.clientX);
     if (layer && layer.id !== state.selectedId) {
       state.selectedId = layer.id;
-      // Only the parts that change per frame; the sidebar and charts follow on
-      // release so a fast drag is not re-laying out the whole page each frame.
-      // The severity strip is a function of the layers, not of the selection,
-      // so the drag moves the playhead over a bitmap that is already drawn.
+      // Only the parts that change per frame; the sidebar follows on release
+      // so a fast drag is not re-laying out the whole page each frame. The
+      // severity strip is a function of the layers, not of the selection, so
+      // the drag moves the playhead over a bitmap that is already drawn.
       renderStage();
       positionPlayhead();
       markSelectedChip();
+      followSelectionCheaply();
     }
   });
 }

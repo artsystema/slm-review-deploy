@@ -204,6 +204,28 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
       return { stage: [Math.round(stage.width), Math.round(stage.height)], canvas: [Math.round(box.width), Math.round(box.height)] };
     });
     assert.ok(Math.abs(size.canvas[0] - size.stage[0]) <= 2 && Math.abs(size.canvas[1] - size.stage[1]) <= 2, `canvas fills the stage: ${JSON.stringify(size)}`);
+    // A drag along the timeline moves the cut and the charts' marker with the
+    // frame, before the button is released; the sidebar waits for the release.
+    await page.locator('#scrubber').scrollIntoViewIfNeeded();
+    const strip = await page.locator('#scrubber').boundingBox();
+    const chartBefore = await page.locator('#defect-chart').evaluate(canvas => canvas.toDataURL());
+    const labelBefore = await page.locator('#model-label').textContent();
+    await page.mouse.move(strip.x + strip.width * 0.2, strip.y + strip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(strip.x + strip.width * 0.6, strip.y + strip.height / 2, { steps: 6 });
+    const dragged = await until(
+      () => page.locator('#model-label').textContent(),
+      label => label !== labelBefore && /^layer \d+ · z \d+\.\d\d mm$/.test(label),
+      'the cut follows the drag',
+    );
+    assert.equal(await page.locator('#scrubber').evaluate(node => node.classList.contains('is-scrubbing')), true, 'still dragging');
+    assert.notEqual(await page.locator('#defect-chart').evaluate(canvas => canvas.toDataURL()), chartBefore, 'the chart marker follows the drag');
+    // The same layer the drag's bubble names; the sidebar title waits.
+    assert.match(await page.locator('#scrub-bubble').textContent(), new RegExp(`^L${dragged.match(/^layer (\d+)/)[1]} · `));
+    await page.mouse.up();
+    await page.keyboard.press('End');
+    await page.locator('#model-label', { hasText: 'layer 2354 · z 94.16 mm' }).waitFor();
+
     const ring = '--model-ring';
     const warning = '--model-warning';
     await until(() => countPixels(page, ring, 'hue'), pixels => pixels > 400, 'the latest layer’s cut face is drawn');
