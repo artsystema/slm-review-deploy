@@ -73,4 +73,48 @@ if (ReviewRepository::SUMMARY_VERSION < 5) {
     throw new RuntimeException('rows summarised before migration 013 would never gain the curve plate area');
 }
 
+// A version bump makes a whole build stale at once. Its manifests are re-read
+// a chunk at a time, each chunk written back before the next is read, so a
+// long build fits the memory limit. Session 39 (5,466 layers, 91 MB of
+// manifests) failed the index with an empty 500 when they were read in one go.
+$padding = str_repeat('x', 20 * 1024);
+$big = static fn (int $id): string => json_encode([
+    'analysis' => ['deficit_area_frac' => $id / 1e6, 'metrics' => ['padding' => $padding]],
+    'argon_snapshot' => ['channels' => [], 'combined' => []],
+    'media' => [],
+], JSON_THROW_ON_ERROR);
+$fetched = [];
+$written = [];
+$ids = range(1, 4001);
+$baseline = memory_get_usage();
+ini_set('memory_limit', (string) ($baseline + 48 * 1024 * 1024));
+$summaries = ReviewRepository::summariseInChunks(
+    $ids,
+    static function (array $chunk) use (&$fetched, $big): array {
+        $fetched[] = count($chunk);
+        $manifests = [];
+        foreach ($chunk as $id) {
+            // One id the database no longer holds: left out, not invented.
+            if ($id !== 77) {
+                $manifests[$id] = $big($id);
+            }
+        }
+        return $manifests;
+    },
+    static function (array $batch) use (&$written): void {
+        $written[] = count($batch);
+    },
+);
+ini_set('memory_limit', '-1');
+if (max($fetched) > ReviewRepository::SUMMARY_CHUNK || array_sum($fetched) !== count($ids)) {
+    throw new RuntimeException('stale manifests were not read in chunks: ' . json_encode($fetched));
+}
+if (count($written) !== count($fetched) || array_sum($written) !== count($ids) - 1) {
+    throw new RuntimeException('each chunk must be written back before the next is read: ' . json_encode($written));
+}
+if (count($summaries) !== count($ids) - 1 || isset($summaries[77])
+    || $summaries[4001]['deficit_area_frac'] !== 0.004001) {
+    throw new RuntimeException('chunked summaries do not cover the stale rows exactly');
+}
+
 echo "layer summary ok\n";

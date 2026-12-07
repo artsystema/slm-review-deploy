@@ -460,22 +460,26 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     assert.match(await followPage.locator('#build-rail-bubble').textContent(), /^L23\d\d · not received yet$/, 'past the newest layer');
     await followPage.mouse.move(1, 1);
     assert.equal(await followPage.locator('#build-rail-bubble').isHidden(), true);
-    // A layer arriving while following brings the page back up to it.
+    // A layer arriving while following is selected, and the page stays where
+    // the reviewer scrolled it: a new layer never moves the page.
     await followPage.evaluate(() => window.scrollTo(0, 900));
-    assert.ok(await followPage.evaluate(() => window.scrollY) > 0);
+    const followingAt = await followPage.evaluate(() => window.scrollY);
+    assert.ok(followingAt > 0);
     const arrived = (id, index) => viewed({ ...layers.at(-1), id, index, captured_at: new Date(Date.UTC(2026, 9, 16, 8) + (index - 1755) * 60e3).toISOString() });
     polledLayers = [arrived(601, 2355)];
     await followPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await followPage.locator('#layer-title', { hasText: 'Layer 2355' }).waitFor();
-    await followPage.waitForFunction(() => window.scrollY === 0);
-    // Parked on an older layer, the page stays where the reviewer put it.
+    await followPage.waitForTimeout(800);
+    assert.equal(await followPage.evaluate(() => window.scrollY), followingAt, 'following: no jump');
+    // Parked on an older layer, likewise.
     await followPage.locator('#step-back').click();
     await followPage.locator('#layer-title', { hasText: 'Layer 2354' }).waitFor();
     await followPage.evaluate(() => window.scrollTo(0, 900));
+    const parkedOlderAt = await followPage.evaluate(() => window.scrollY);
     polledLayers = [...polledLayers, arrived(602, 2356)];
     await followPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await followPage.locator('#follow-toggle.has-backlog').waitFor();
-    assert.ok(await followPage.evaluate(() => window.scrollY) > 0, 'not following: no jump');
+    assert.equal(await followPage.evaluate(() => window.scrollY), parkedOlderAt, 'not following: no jump');
     // Selecting from the scrubber leaves the page where it is, even with the
     // view tabs scrolled out above the window: the tab row scrolls sideways
     // to its held view, never the page up to the row.

@@ -1511,8 +1511,9 @@ async function poll() {
         state.unseen = 0;
         state.selectedId = last.id;
         render();
+        // The strip follows the new layer sideways; the page itself never
+        // moves on its own, wherever the reviewer has scrolled to.
         revealLayerChip(last.id, 'smooth');
-        revealNewLayer();
       } else {
         state.unseen += added;
         render();
@@ -1536,22 +1537,6 @@ async function poll() {
     setNotice(t(key, { error: error.message }), true);
     schedulePoll(Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, state.pollDelay * 2)));
   }
-}
-
-/**
- * A layer that arrives while following goes to the top of the page, where its
- * frame is. Only while following: a reviewer parked on an older layer has not
- * been moved, so there is nothing new up there to scroll them to. Not while
- * they are typing a note, or with a dialog or the camera enlarged over the
- * page, where a jump would take the page out from under them.
- */
-function revealNewLayer() {
-  if (window.scrollY <= 0) return;
-  const focus = document.activeElement;
-  if (focus && (focus.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(focus.tagName))) return;
-  if (document.querySelector('dialog[open]') || document.body.classList.contains('chamber-lightbox-active')) return;
-  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  window.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
 }
 
 function updateFollowLabel() {
