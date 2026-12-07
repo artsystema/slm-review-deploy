@@ -492,6 +492,7 @@ final class Application
                  aria-valuemin="1" aria-valuemax="1" aria-valuenow="1" aria-valuetext="">
               <div id="build-rail-received" class="build-rail-received"></div>
               <div id="build-rail-mark" class="build-rail-mark"></div>
+              <div id="build-rail-bubble" class="scrub-bubble build-rail-bubble" aria-hidden="true" hidden></div>
             </div>
             <span id="build-rail-count" class="build-rail-count">
               <span id="build-rail-count-value"></span>
@@ -549,6 +550,7 @@ final class Application
                   </svg>
                 </button>
               </div>
+              <button id="play-speed" class="transport-button speed-button" type="button" data-speed="1" aria-label="Playback speed 1×">1×</button>
             </div>
             <div id="filmstrip" class="filmstrip" role="listbox" aria-label="Layer filmstrip" data-i18n-aria="timeline.filmstrip"></div>
           </div>
@@ -576,7 +578,7 @@ final class Application
           <section class="argon-panel"><div class="subheading"><span data-i18n="argon.title">Argon snapshot</span><strong id="argon-combined">--</strong></div><div id="argon-state" class="argon-state" data-i18n="argon.unavailable">Argon context unavailable.</div><div id="argon-runway" class="argon-runway" data-state="muted">Argon left: --</div></section>
         </aside>
       </section>
-      <article id="chamber-log-card" class="panel chart-card chamber-log-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="chamber_log.eyebrow">PRINTER PROCESS LOG</p><h2 data-i18n="chamber_log.title">Chamber atmosphere</h2></div><strong id="chamber-log-label">--</strong></div><div id="chamber-log-legend" class="chart-legend"></div><canvas id="chamber-log-chart" height="380" aria-label="Chamber atmosphere chart" data-i18n-aria="chamber_log.aria"></canvas><p class="chart-note"><span id="chamber-log-age" class="chamber-log-age" data-state="fresh"></span> <span data-i18n="chamber_log.note">From the printer’s own job log, summarised per printer layer: the line is the layer’s mean, the shaded band its lowest to highest reading, so a short spike inside a layer still shows. Supply-side readings (inlet pressure and flow, filter) are left out. A missing reading is a gap, never zero.</span></p></article>
+      <article id="chamber-log-card" class="panel chart-card chamber-log-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="chamber_log.eyebrow">PRINTER PROCESS LOG</p><h2 data-i18n="chamber_log.title">Chamber atmosphere</h2></div><strong id="chamber-log-label">--</strong></div><div id="chamber-log-legend" class="chart-legend"></div><canvas id="chamber-log-chart" height="320" aria-label="Chamber atmosphere chart" data-i18n-aria="chamber_log.aria"></canvas><p class="chart-note"><span id="chamber-log-age" class="chamber-log-age" data-state="fresh"></span> <span data-i18n="chamber_log.note">From the printer’s own job log, summarised per printer layer: the line is the layer’s mean, the shaded band its lowest to highest reading, so a short spike inside a layer still shows. Supply-side readings (inlet pressure and flow, filter) are left out. A missing reading is a gap, never zero.</span></p></article>
       <section id="metrics-grid" class="metrics-grid" data-layout="quality-only">
         <article class="panel chart-card quality-chart-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="quality.eyebrow">MEASURED PER LAYER</p><h2 data-i18n="quality.title">Defect area</h2></div><strong id="defect-label">--</strong></div><div id="defect-legend" class="chart-legend"></div><canvas id="defect-chart" height="168" aria-label="Defect area chart" data-i18n-aria="quality.aria"></canvas><p id="defect-note" class="chart-note"></p></article>
         <article id="curve-chart-card" class="panel chart-card curve-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="curve_chart.eyebrow">SURFACE EVIDENCE</p><h2 data-i18n="curve_chart.title">Dark curve</h2></div><strong id="curve-label">--</strong></div><div id="curve-legend" class="chart-legend"></div><canvas id="curve-chart" height="168" aria-label="Dark curve evidence chart" data-i18n-aria="curve_chart.aria"></canvas><p class="chart-note" data-i18n="curve_chart.note">Observed centerline length and span are measurements; severity is the versioned curve rule result.</p></article>

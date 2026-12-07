@@ -1,6 +1,7 @@
 import {
   areaSeries,
   argonSeries,
+  buildRailHover,
   chartLayerPosition,
   clampWindow,
   curveSeries,
@@ -22,8 +23,10 @@ import {
   loadedColumns,
   longPauses,
   nextFinding,
+  nextPlaySpeed,
   niceTicks,
   normalizeBuild,
+  normalizePlaySpeed,
   quantile,
   recordedChannels,
   scanSeries,
@@ -57,12 +60,14 @@ import {
 // 2026-11-25: the layer's scan time added a core helper and translation keys;
 // the time-per-layer chart added scanSeries/quantile and more keys (-2),
 // then skipped planned-0 layers (-3).
-} from './review-core.js?v=20261125-3';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261206';
+// 2026-12-07: build-rail hover and playback speed helpers, and their keys.
+} from './review-core.js?v=20261207';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261207';
 import { createDecisionPanel } from './decision-panel.js?v=20261206';
 
 const LANGUAGE_KEY = 'slm-review-language';
 const THEME_KEY = 'slm-review-theme';
+const PLAY_SPEED_KEY = 'slm-review-play-speed';
 
 function readPreference(key) {
   try { return window.localStorage.getItem(key); } catch { return null; }
@@ -119,6 +124,8 @@ const state = {
   grid: false,
   playing: false,
   playDirection: 1,
+  // A multiple of PLAY_INTERVAL_MS's pace, kept between visits.
+  playSpeed: normalizePlaySpeed(readPreference(PLAY_SPEED_KEY)),
   // Which run of layers the strip is showing. The navigator always shows all
   // of them, so zooming never costs the sense of where you are in the build.
   window: { from: 0, count: 0 },
@@ -153,10 +160,12 @@ const buildRailMark = el('build-rail-mark');
 const buildRailCount = el('build-rail-count');
 const buildRailCountValue = el('build-rail-count-value');
 const buildRailEta = el('build-rail-eta');
+const buildRailBubble = el('build-rail-bubble');
 const fillToggle = el('fill-toggle');
 const gridToggle = el('grid-toggle');
 const playToggle = el('play-toggle');
 const playBack = el('play-back');
+const playSpeedButton = el('play-speed');
 const stepBackButton = el('step-back');
 const stepForwardButton = el('step-forward');
 const findingBack = el('finding-back');
@@ -642,6 +651,17 @@ function percent(value) { return typeof value === 'number' && Number.isFinite(va
 function shortStamp(value) {
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? t('time.unknown') : date.toLocaleTimeString(localeFor(language), { hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * Date and time, for the hover bubbles over the timeline and the build rail.
+ * A build runs over days, so the time of day alone does not say which.
+ */
+function hoverStamp(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf())
+    ? t('time.unknown')
+    : date.toLocaleString(localeFor(language), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 function ageLabel(value) {
@@ -1478,6 +1498,7 @@ async function poll() {
         state.selectedId = last.id;
         render();
         revealLayerChip(last.id, 'smooth');
+        revealNewLayer();
       } else {
         state.unseen += added;
         render();
@@ -1501,6 +1522,22 @@ async function poll() {
     setNotice(t(key, { error: error.message }), true);
     schedulePoll(Math.min(POLL_MAX_MS, Math.max(POLL_MIN_MS, state.pollDelay * 2)));
   }
+}
+
+/**
+ * A layer that arrives while following goes to the top of the page, where its
+ * frame is. Only while following: a reviewer parked on an older layer has not
+ * been moved, so there is nothing new up there to scroll them to. Not while
+ * they are typing a note, or with a dialog or the camera enlarged over the
+ * page, where a jump would take the page out from under them.
+ */
+function revealNewLayer() {
+  if (window.scrollY <= 0) return;
+  const focus = document.activeElement;
+  if (focus && (focus.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(focus.tagName))) return;
+  if (document.querySelector('dialog[open]') || document.body.classList.contains('chamber-lightbox-active')) return;
+  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  window.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
 }
 
 function updateFollowLabel() {
@@ -1620,10 +1657,35 @@ function setPlaying(playing, direction = state.playDirection) {
     // Playing is a way of looking through a build, so it stops following the
     // live end rather than fighting the poll for the selection.
     if (state.follow) setFollow(false);
-    state.playTimer = window.setInterval(playTick, PLAY_INTERVAL_MS);
+    startPlayTimer();
   } else {
     stopPlayback();
   }
+}
+
+function startPlayTimer() {
+  window.clearInterval(state.playTimer);
+  state.playTimer = window.setInterval(playTick, PLAY_INTERVAL_MS / state.playSpeed);
+}
+
+/** One step round the speeds; a build already playing changes pace in place. */
+function cyclePlaySpeed() {
+  state.playSpeed = nextPlaySpeed(state.playSpeed);
+  writePreference(PLAY_SPEED_KEY, String(state.playSpeed));
+  if (state.playing) startPlayTimer();
+  renderPlaySpeed();
+}
+
+function renderPlaySpeed() {
+  const label = `${String(state.playSpeed).replace('.', decimalSeparator())}×`;
+  playSpeedButton.textContent = label;
+  playSpeedButton.dataset.speed = String(state.playSpeed);
+  playSpeedButton.setAttribute('aria-label', t('timeline.speed', { speed: label }));
+  playSpeedButton.title = t('timeline.speed_title', { speed: label });
+}
+
+function decimalSeparator() {
+  return (0.5).toLocaleString(localeFor(language)).replace(/\d/g, '') || '.';
 }
 
 /** Whether there is any build left in the direction asked for. */
@@ -1648,6 +1710,7 @@ function updateTransport() {
   stepForwardButton.title = `${t('timeline.next')} (→)`;
   findingBack.title = `${t('timeline.previous_finding')} (Shift+N)`;
   findingForward.title = `${t('timeline.next_finding')} (N)`;
+  renderPlaySpeed();
   // A control that does nothing when pressed reads as a broken one.
   const total = state.layers.length;
   const at = selectedIndex();
@@ -1691,6 +1754,8 @@ function playTick() {
 
 playToggle.addEventListener('click', () => setPlaying(!(state.playing && state.playDirection > 0), 1));
 playBack.addEventListener('click', () => setPlaying(!(state.playing && state.playDirection < 0), -1));
+playSpeedButton.addEventListener('click', cyclePlaySpeed);
+renderPlaySpeed();
 stepBackButton.addEventListener('click', () => stepLayer(-1));
 stepForwardButton.addEventListener('click', () => stepLayer(1));
 
@@ -1748,7 +1813,21 @@ function renderSelector() {
   // Keep the held view reachable: number keys and narrow phones both leave it
   // outside the visible run of the row.
   selector.classList.toggle('is-scrollable', selector.scrollWidth > selector.clientWidth + 1);
-  selector.querySelector('button.selected')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  revealInRow(selector, selector.querySelector('button.selected'));
+}
+
+/**
+ * Bring an item into view along its own row only. `scrollIntoView` with
+ * block 'nearest' also scrolls the page whenever the row is off screen, so
+ * selecting a layer from the scrubber -- below the frame, with this row above
+ * it -- threw the page back up to the tabs.
+ */
+function revealInRow(row, item) {
+  if (!item || row.scrollWidth <= row.clientWidth) return;
+  const box = row.getBoundingClientRect();
+  const at = item.getBoundingClientRect();
+  if (at.left < box.left) row.scrollLeft -= box.left - at.left;
+  else if (at.right > box.right) row.scrollLeft += at.right - box.right;
 }
 
 /**
@@ -2226,7 +2305,9 @@ function renderBuildRail() {
     buildRailEta.textContent = t('build.eta', { time: formatBuildEta(eta.seconds) });
     buildRailEta.title = t('build.eta_title', { layer: eta.layer });
   }
-  buildRailTrack.title = [
+  // On the count, not the track: the track has its own bubble, and the
+  // browser's tooltip would land on top of it.
+  buildRailCountValue.title = [
     t('build.title', { received: buildNumber(received), total: buildNumber(total), percent }),
     behind === 0 ? t('build.complete') : t('build.behind', { count: buildNumber(behind) }),
   ].join(' ');
@@ -2273,13 +2354,40 @@ buildRailTrack.addEventListener('pointerdown', event => {
   if (!state.build || !state.layers.length) return;
   railPointer = event.pointerId;
   buildRailTrack.setPointerCapture(event.pointerId);
+  showRailBubble(event);
   seekBuild(railFraction(event));
   event.preventDefault();
 });
 
 buildRailTrack.addEventListener('pointermove', event => {
+  // A mouse gets the bubble on hover, as over the timeline; a finger only
+  // while it drags.
+  if (event.pointerType === 'mouse' || railPointer === event.pointerId) showRailBubble(event);
   if (railPointer !== event.pointerId) return;
   seekBuild(railFraction(event));
+});
+
+/**
+ * The layer under the pointer and when it was captured. Past the newest layer
+ * here, or in a gap, there is no capture to date, and the bubble says so rather
+ * than lending that point the nearest layer's time.
+ */
+function showRailBubble(event) {
+  const total = state.build?.total ?? 0;
+  const width = buildRailTrack.getBoundingClientRect().width;
+  const hover = width > 0 ? buildRailHover(state.layers, total, railFraction(event), total / width) : null;
+  if (!hover) { buildRailBubble.hidden = true; return; }
+  const name = t('layer.short', { index: hover.index });
+  buildRailBubble.textContent = hover.layer
+    ? `${name} · ${hoverStamp(hover.layer.captured_at)}`
+    : `${name} · ${t(hover.index > highestReceived(state.layers) ? 'build.hover_ahead' : 'build.hover_missing')}`;
+  buildRailBubble.dataset.severity = hover.layer ? severityToken(hover.layer.analysis.severity) : 'missing';
+  buildRailBubble.hidden = false;
+  placeBubble(buildRailBubble, event.clientX - buildRailTrack.getBoundingClientRect().left, width);
+}
+
+buildRailTrack.addEventListener('pointerleave', event => {
+  if (railPointer !== event.pointerId) buildRailBubble.hidden = true;
 });
 
 function releaseRail(event) {
@@ -2288,6 +2396,7 @@ function releaseRail(event) {
   if (buildRailTrack.hasPointerCapture(event.pointerId)) {
     buildRailTrack.releasePointerCapture(event.pointerId);
   }
+  if (event.pointerType !== 'mouse') buildRailBubble.hidden = true;
 }
 
 buildRailTrack.addEventListener('pointerup', releaseRail);
@@ -2415,10 +2524,18 @@ function showBubble(index, clientX) {
   const fine = scrubAnchor?.rung
     ? ` · ${t('timeline.fine', { scale: scrubAnchor.layersPerPx < 1 ? '1:1' : `${Math.round(scrubAnchor.layersPerPx)}/px` })}`
     : '';
-  bubble.textContent = `${t('layer.short', { index: layer.index })} · ${shortStamp(layer.captured_at)}${fine}`;
+  bubble.textContent = `${t('layer.short', { index: layer.index })} · ${hoverStamp(layer.captured_at)}${fine}`;
   bubble.dataset.severity = severityToken(layer.analysis.severity);
-  const offset = clamp(clientX - bounds.left, 28, Math.max(28, bounds.width - 28));
-  bubble.style.left = `${offset}px`;
+  placeBubble(bubble, clientX - bounds.left, bounds.width);
+}
+
+/**
+ * Centre a bubble on the pointer but keep all of it over its strip: with the
+ * date in it, it is too wide for a fixed inset to stop it spilling off an end.
+ */
+function placeBubble(node, x, width) {
+  const half = Math.max(28, node.offsetWidth / 2);
+  node.style.left = `${clamp(x, half, Math.max(half, width - half))}px`;
 }
 
 let scrubFrame = 0;
@@ -3354,12 +3471,13 @@ const CHAMBER_LOG_POLL_MS = 60000;
 // The log reaches the relay up to a minute behind the printer and the relay is
 // polled once a minute; past this, silence is worth saying out loud.
 const CHAMBER_LOG_STALE_S = 10 * 60;
+// Chamber humidity is in the log and in what the relay stores, but not drawn:
+// it sits near 5.5 % through a build and has not yet told an operator anything.
 const CHAMBER_LOG_CHANNELS = [
   { key: 'oxygen_pct', label: 'chamber_log.oxygen', unit: '%', color: '--series-oxygen', lane: 'oxygen' },
   { key: 'chamber_pressure_mbar', label: 'chamber_log.pressure', unit: 'mbar', color: '--series-pressure', lane: 'pressure' },
   { key: 'chamber_temp_c', label: 'chamber_log.chamber_temp', unit: '°C', color: '--series-chamber-temp', lane: 'chamber_temp' },
   { key: 'build_plate_temp_c', label: 'chamber_log.plate_temp', unit: '°C', color: '--series-plate-temp', lane: 'plate_temp' },
-  { key: 'chamber_humidity_pct', label: 'chamber_log.humidity', unit: '%', color: '--series-humidity', lane: 'humidity' },
   { key: 'env_flow_pct', label: 'chamber_log.env_flow', unit: '%', color: '--series-env-flow', lane: 'flow' },
 ];
 const CHAMBER_LOG_LANES = [
@@ -3368,7 +3486,6 @@ const CHAMBER_LOG_LANES = [
   // Apart: a plate held at 80 °C beside a chamber at 39 °C would flatten both.
   { id: 'chamber_temp', caption: 'chamber_log.lane_chamber_temp', minSpan: 2 },
   { id: 'plate_temp', caption: 'chamber_log.lane_plate_temp', minSpan: 2 },
-  { id: 'humidity', caption: 'chamber_log.lane_humidity', minSpan: 1 },
   { id: 'flow', caption: 'chamber_log.lane_flow', minSpan: 2 },
 ];
 // `pending` names the session a request is out for, so a request still out for

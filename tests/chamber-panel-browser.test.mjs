@@ -72,8 +72,8 @@ test('chamber and build rail layouts work across widths; chamber access follows 
         const bottoms = [viewerBox.y + viewerBox.height, detailsBox.y + detailsBox.height];
         assert.ok(Math.abs(bottoms[0] - bottoms[1]) < 2, `the side column should end with the viewer: ${bottoms.join(', ')}`);
         if (width >= 1480) {
-          assert.ok(chamberBox.width >= 539 && chamberBox.width <= 541, 'wide desktop should give the side column 540px');
-          assert.ok(viewerBox.width >= width - 540 - 60, 'the viewer takes the rest of the width');
+          assert.ok(chamberBox.width >= 649 && chamberBox.width <= 651, 'wide desktop should give the side column 650px');
+          assert.ok(viewerBox.width >= width - 650 - 60, 'the viewer takes the rest of the width');
         }
       } else {
         assert.ok(chamberBox.y < viewerBox.y && viewerBox.y < detailsBox.y, 'phone cards should stack');

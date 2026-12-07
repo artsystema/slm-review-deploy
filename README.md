@@ -10,7 +10,7 @@ and the service uses PDO rather than Composer or a long-running process.
 
 The main viewer has an always-visible **Live chamber** card to the left of the
 layer viewer, with the selected-layer card under it in the same column; the
-viewer takes the rest of the width beside both. The column reaches 540 px on
+viewer takes the rest of the width beside both. The column is 580–650 px on
 wide desktops (1480 px and up) and 250–290 px below that. The chamber card ends
 under its 4:3 picture and the selected-layer card fills the column down to the
 viewer's bottom edge. On narrow screens all cards stack. The card is built like the viewer: a status pill
@@ -323,7 +323,21 @@ The migration adds a table only and does not backfill or modify publications.
      preview; pressing it again, stepping, or dragging stops it and loads the
      evidence for the layer it stopped on. Each control is disabled when there
      is no build left in its direction, and playing stops following the live end
-     rather than fighting the poll for the selection.
+     rather than fighting the poll for the selection. The pill to the right of
+     the transport sets the pace: 1× is one layer every 160 ms, 0.5× half that,
+     2× double; a press steps round them, a build already playing changes pace
+     in place, and the choice is kept for the next visit. On a phone the pill
+     sits in the transport's row and wraps under it on the narrowest screens.
+   - Hover the timeline, or the build rail above it, with a mouse: the bubble
+     gives the layer and its capture date and time. On the rail, a point with
+     no layer here says *not received* (a gap) or *not received yet* (past the
+     newest layer) rather than borrowing a neighbour's time.
+   - While following the live end, scroll down to the charts and wait for a
+     layer: the page returns to the top, where the new frame is. It does not
+     while a note is being typed, a dialog or the enlarged camera is open, or
+     the viewer is parked on an older layer. Selecting a layer from the
+     timeline never scrolls the page: the view tabs above the frame scroll
+     sideways to the held view and leave the page where it is.
    - Pinch the timeline to zoom, or wheel over it on a desktop. The navigator
      rail below keeps showing the whole build; drag its middle to pan and its
      ends to resize. Press `0` or double-tap to fit the build again.
@@ -434,7 +448,9 @@ preserves `private/config.php`, frame data, `app-root.php`, and the public site
 The **Chamber atmosphere** card, above the metric charts, plots what the
 printer's own job log records inside the build chamber, one point per printer
 layer: oxygen (%), chamber pressure (mbar), chamber temperature and build plate
-temperature (°C), relative humidity (%) and the environment flow sensor (%).
+temperature (°C) and the environment flow sensor (%). Relative humidity (%) is
+relayed and stored but not drawn: it sat near 5.5 % throughout job 241126 and
+has not yet told an operator anything.
 Supply-side columns (inlet pressure, inlet flow, filter differential pressure)
 are deliberately not relayed: they describe the gas piping, not the chamber.
 

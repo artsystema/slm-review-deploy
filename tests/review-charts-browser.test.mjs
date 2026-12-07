@@ -87,8 +87,9 @@ const layers = Array.from({ length: 600 }, (_, position) => {
 });
 
 // The printer log's per-layer summaries for the same layers, as the monitor
-// relays them: a spike of oxygen inside layer 2000, no humidity reported at
-// all, and a stretch (1800-1809) the log never covered.
+// relays them: a spike of oxygen inside layer 2000, no env. flow reported at
+// all, humidity reported but not drawn, and a stretch (1800-1809) the log
+// never covered.
 // Six more (2355-2360) are in the log but not yet among the camera layers: the
 // analysis behind the printer on short layers.
 function chamberRows(lastRowAt = index => new Date(Date.UTC(2026, 9, 16, 8) + (index - 1755) * 60e3 + 59e3).toISOString()) {
@@ -106,8 +107,8 @@ function chamberRows(lastRowAt = index => new Date(Date.UTC(2026, 9, 16, 8) + (i
         chamber_pressure_mbar: { min: 52, max: 54, mean: 53, n: 30 },
         chamber_temp_c: { min: 39, max: 39.2, mean: 39.1, n: 30 },
         build_plate_temp_c: { min: 79.8, max: 80.2, mean: 80, n: 30 },
-        chamber_humidity_pct: null,
-        env_flow_pct: { min: 61, max: 63, mean: 62, n: 30 },
+        chamber_humidity_pct: { min: 5.4, max: 5.6, mean: 5.5, n: 30 },
+        env_flow_pct: null,
       },
     }));
 }
@@ -123,6 +124,8 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
   let suppliedLayers = layers;
   let suppliedChamber = chamberRows();
   let sessionStatus = null;
+  let suppliedBuild = null;
+  let polledLayers = [];
   const chamberQueries = [];
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -136,13 +139,19 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       return;
     }
     if (url.pathname === '/api/v1/layers/index') {
-      json(response, { session: sessionStatus, layers: suppliedLayers.map(({ media, run, monitor_software_version, ...rest }) => ({ ...rest, analysis: { status: rest.analysis.status, severity: rest.analysis.severity, deficit_area_frac: rest.analysis.deficit_area_frac, renewal_unrenewed_frac: rest.analysis.renewal_unrenewed_frac, dark_curve: rest.analysis.dark_curve, scan: rest.analysis.scan } })), truncated: false, latest_id: suppliedLayers.length, build: null });
+      json(response, { session: sessionStatus, layers: suppliedLayers.map(({ media, run, monitor_software_version, ...rest }) => ({ ...rest, analysis: { status: rest.analysis.status, severity: rest.analysis.severity, deficit_area_frac: rest.analysis.deficit_area_frac, renewal_unrenewed_frac: rest.analysis.renewal_unrenewed_frac, dark_curve: rest.analysis.dark_curve, scan: rest.analysis.scan } })), truncated: false, latest_id: suppliedLayers.length, build: suppliedBuild });
       return;
     }
     if (url.pathname === '/api/v1/chamber-layers') {
       chamberQueries.push(Object.fromEntries(url.searchParams));
       if (url.searchParams.get('since')) { json(response, { layers: [], cursor: url.searchParams.get('since') }); return; }
       json(response, { layers: suppliedChamber, cursor: suppliedChamber.length ? '2026-10-16 18:00:00.000000' : null });
+      return;
+    }
+    if (url.pathname === '/api/v1/layers' && url.searchParams.has('since_id')) {
+      const since = Number(url.searchParams.get('since_id'));
+      const fresh = polledLayers.filter(layer => layer.id > since);
+      json(response, { layers: fresh, latest_id: Math.max(since, ...fresh.map(layer => layer.id)), more: false, session: null });
       return;
     }
     if (url.pathname === '/api/v1/layers') {
@@ -221,7 +230,15 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.equal(await page.locator('#step-back').getAttribute('title'), 'Previous layer (←)');
       const foot = await page.locator('.timeline-foot').boundingBox();
       const transport = await page.locator('.transport').boundingBox();
-      assert.ok(Math.abs((transport.x + transport.width / 2) - (foot.x + foot.width / 2)) < 2, 'transport is centred');
+      const speedPill = await page.locator('#play-speed').boundingBox();
+      if (width > 760) {
+        assert.ok(Math.abs((transport.x + transport.width / 2) - (foot.x + foot.width / 2)) < 2, `transport is centred at ${width} px`);
+      } else {
+        // A phone keeps one row: the transport and the speed pill centred together.
+        assert.ok(Math.abs((transport.x + speedPill.x + speedPill.width) / 2 - (foot.x + foot.width / 2)) < 2, `transport and speed are centred at ${width} px`);
+        assert.ok(Math.abs((speedPill.y + speedPill.height / 2) - (transport.y + transport.height / 2)) < 2, 'speed pill shares the transport row');
+      }
+      assert.ok(speedPill.x + speedPill.width <= foot.x + foot.width, 'speed pill stays inside the row');
       assert.ok((await page.locator('#play-toggle').boundingBox()).width >= 36, 'transport targets are at least 36 px');
       assert.deepEqual(await page.locator('#curve-legend span').allTextContents(), ['Observed length', 'Span', 'Rule severity']);
       assert.equal(await page.locator('.quality-chart-card #curve-chart').count(), 0, 'curve chart is not nested in rolling quality');
@@ -238,13 +255,14 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       const scan = await page.locator('#scan-chart').boundingBox();
       const chamberLog = await page.locator('#chamber-log-chart').boundingBox();
       // The printer log: its own full-width card above the metric grid, one
-      // legend entry per chamber channel, and humidity marked as never reported.
+      // legend entry per drawn chamber channel, env. flow marked as never
+      // reported, and humidity not drawn at all though the log has it.
       assert.equal(await page.locator('#chamber-log-card').isVisible(), true);
       assert.ok(chamberLog.y + chamberLog.height < defect.y, 'the chamber log sits above the metric cards');
-      assert.ok(chamberLog.height > defect.height * 1.5, 'five lanes get a taller canvas');
+      assert.ok(chamberLog.height > defect.height * 1.5, 'four lanes get a taller canvas');
       assert.deepEqual(await page.locator('#chamber-log-legend span').allTextContents(),
-        ['Oxygen', 'Chamber pressure', 'Chamber temperature', 'Build plate temperature', 'Humidity', 'Env. flow']);
-      assert.deepEqual(await page.locator('#chamber-log-legend span.is-missing').allTextContents(), ['Humidity']);
+        ['Oxygen', 'Chamber pressure', 'Chamber temperature', 'Build plate temperature', 'Env. flow']);
+      assert.deepEqual(await page.locator('#chamber-log-legend span.is-missing').allTextContents(), ['Env. flow']);
       assert.equal(await page.locator('#chamber-log-label').textContent(), 'L2360 · O₂ 0.08% · 39.10 °C', 'the newest log layer, ahead of the camera');
       assert.match(await page.locator('#chamber-log-age').textContent(), /^Last log reading .*2026.*\.$/, 'an ended build is dated, not aged');
       assert.equal(await page.locator('#chamber-log-age').getAttribute('data-state'), 'fresh');
@@ -302,8 +320,8 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
         await page.locator('#curve-chart-tooltip:not([hidden])').waitFor();
         assert.match(await page.locator('#curve-chart-tooltip').textContent(), /Observed length.*Rule severity/s);
       }
-      // The spike's layer reports its mean and its range; humidity is not
-      // reported rather than zero.
+      // The spike's layer reports its mean and its range; env. flow is not
+      // reported rather than zero, and humidity is not listed.
       await page.locator('#chamber-log-chart').scrollIntoViewIfNeeded();
       const logBox = await page.locator('#chamber-log-chart').boundingBox();
       let found = false;
@@ -314,7 +332,8 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.ok(found, `the pointer reached layer 2000 at ${width} px`);
       const tip = await page.locator('#chamber-log-chart-tooltip').textContent();
       assert.match(tip, /Oxygen0\.20 % \(0\.07 – 0\.90\)/);
-      assert.match(tip, /Humiditynot reported/);
+      assert.match(tip, /Env\. flownot reported/);
+      assert.doesNotMatch(tip, /Humidity/);
       assert.match(tip, /Chamber temperature39\.10 °C \(39\.00 – 39\.20\)/);
       // The log-only stretch at the right: the printer's newest layers before
       // the camera analysis reaches them.
@@ -340,6 +359,100 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     await livePage.close();
     sessionStatus = null;
     suppliedChamber = chamberRows();
+
+    // Following a build: the transport's speed pill, the date in both hover
+    // bubbles, and a new layer taking the page back to its frame.
+    suppliedBuild = { layers_total: 2400, name: 'Fixture' };
+    // Three views, so the frame has its row of view tabs above it.
+    const viewed = layer => ({ ...layer, media: ['raw_before', 'raw_after', 'diagnostic_overlay'].map(role => ({ role, stage: null, url: `/media/${layer.id}-${role}.png` })) });
+    suppliedLayers = layers.map(viewed);
+    const followPage = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
+    const followErrors = [];
+    followPage.on('pageerror', error => followErrors.push(error.message));
+    await followPage.goto(`http://127.0.0.1:${server.address().port}/`);
+    await followPage.locator('#layer-title', { hasText: 'Layer 2354' }).waitFor();
+    const speed = followPage.locator('#play-speed');
+    assert.equal(await speed.textContent(), '1×');
+    const footBox = await followPage.locator('.timeline-foot').boundingBox();
+    const transportBox = await followPage.locator('.transport').boundingBox();
+    const speedBox = await speed.boundingBox();
+    assert.ok(Math.abs((transportBox.x + transportBox.width / 2) - (footBox.x + footBox.width / 2)) < 2, 'transport stays centred beside the speed pill');
+    assert.ok(speedBox.x > transportBox.x + transportBox.width, 'speed pill sits right of the transport');
+    assert.ok((await followPage.locator('#play-toggle').boundingBox()).width >= 40, 'transport targets grew to 40 px');
+    assert.deepEqual(await (async () => {
+      const seen = [];
+      for (let press = 0; press < 3; press += 1) {
+        await speed.click();
+        seen.push([await speed.textContent(), await speed.getAttribute('aria-label')]);
+      }
+      return seen;
+    })(), [['2×', 'Playback speed 2×'], ['0.5×', 'Playback speed 0.5×'], ['1×', 'Playback speed 1×']]);
+    assert.equal(await followPage.evaluate(() => localStorage.getItem('slm-review-play-speed')), '1');
+    const pill = await followPage.locator('#defect-label').evaluate(node => {
+      const style = getComputedStyle(node);
+      return [style.borderTopWidth, parseFloat(style.borderTopLeftRadius) > 10, style.color === getComputedStyle(document.querySelector('#layer-severity')).color || style.color];
+    });
+    assert.equal(pill[0], '1px', 'chart headline is a bordered pill');
+    assert.equal(pill[1], true, 'chart headline is rounded like the severity badge');
+    // Date and time in the timeline's bubble.
+    const strip = await followPage.locator('#scrubber').boundingBox();
+    await followPage.mouse.move(strip.x + strip.width * 0.5, strip.y + strip.height * 0.6);
+    await followPage.locator('#scrub-bubble:not([hidden])').waitFor();
+    assert.match(await followPage.locator('#scrub-bubble').textContent(), /^L\d+ · \d{1,2} Oct 2026, \d{2}:\d{2}$/);
+    const bubbleBox = await followPage.locator('#scrub-bubble').boundingBox();
+    await followPage.mouse.move(strip.x + 2, strip.y + strip.height * 0.6);
+    const edgeBox = await followPage.locator('#scrub-bubble').boundingBox();
+    assert.ok(edgeBox.x >= strip.x - 1 && bubbleBox.width > 100, 'a dated bubble stays over the strip at its end');
+    // And in the build rail's, which spans layers not held here.
+    const rail = await followPage.locator('#build-rail-track').boundingBox();
+    assert.equal(await followPage.locator('#build-rail-track').getAttribute('title'), null, 'no browser tooltip over the rail bubble');
+    assert.match(await followPage.locator('#build-rail-count-value').getAttribute('title'), /layers received/);
+    await followPage.mouse.move(rail.x + rail.width * (2000 / 2400), rail.y + rail.height / 2);
+    await followPage.locator('#build-rail-bubble:not([hidden])').waitFor();
+    assert.match(await followPage.locator('#build-rail-bubble').textContent(), /^L(1999|2000|2001) · 16 Oct 2026, \d{2}:\d{2}$/);
+    await followPage.mouse.move(rail.x + rail.width * 0.1, rail.y + rail.height / 2);
+    assert.match(await followPage.locator('#build-rail-bubble').textContent(), /^L2\d\d · not received$/, 'before the held layers: no borrowed time');
+    await followPage.mouse.move(rail.x + rail.width * 0.995, rail.y + rail.height / 2);
+    assert.match(await followPage.locator('#build-rail-bubble').textContent(), /^L23\d\d · not received yet$/, 'past the newest layer');
+    await followPage.mouse.move(1, 1);
+    assert.equal(await followPage.locator('#build-rail-bubble').isHidden(), true);
+    // A layer arriving while following brings the page back up to it.
+    await followPage.evaluate(() => window.scrollTo(0, 900));
+    assert.ok(await followPage.evaluate(() => window.scrollY) > 0);
+    const arrived = (id, index) => viewed({ ...layers.at(-1), id, index, captured_at: new Date(Date.UTC(2026, 9, 16, 8) + (index - 1755) * 60e3).toISOString() });
+    polledLayers = [arrived(601, 2355)];
+    await followPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await followPage.locator('#layer-title', { hasText: 'Layer 2355' }).waitFor();
+    await followPage.waitForFunction(() => window.scrollY === 0);
+    // Parked on an older layer, the page stays where the reviewer put it.
+    await followPage.locator('#step-back').click();
+    await followPage.locator('#layer-title', { hasText: 'Layer 2354' }).waitFor();
+    await followPage.evaluate(() => window.scrollTo(0, 900));
+    polledLayers = [...polledLayers, arrived(602, 2356)];
+    await followPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await followPage.locator('#follow-toggle.has-backlog').waitFor();
+    assert.ok(await followPage.evaluate(() => window.scrollY) > 0, 'not following: no jump');
+    // Selecting from the scrubber leaves the page where it is, even with the
+    // view tabs scrolled out above the window: the tab row scrolls sideways
+    // to its held view, never the page up to the row.
+    await followPage.evaluate(() => window.scrollTo(0, 0));
+    const tabsBottom = await followPage.locator('#evidence-selector').evaluate(node => node.getBoundingClientRect().bottom);
+    await followPage.evaluate(y => window.scrollTo(0, y), Math.ceil(tabsBottom) + 20);
+    const parkedAt = await followPage.evaluate(() => window.scrollY);
+    assert.ok(parkedAt > tabsBottom, 'the view tabs are above the window');
+    const stripNow = await followPage.locator('#scrubber').boundingBox();
+    const detailLoaded = followPage.waitForResponse(response => response.url().includes('ids='));
+    await followPage.mouse.click(stripNow.x + stripNow.width * 0.3, stripNow.y + stripNow.height * 0.6);
+    await detailLoaded;
+    await followPage.locator('#evidence-selector button.selected').waitFor();
+    await followPage.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    assert.match(await followPage.locator('#layer-title').textContent(), /Layer (19|20)\d\d/);
+    assert.equal(await followPage.evaluate(() => window.scrollY), parkedAt, 'scrub selection does not scroll the page');
+    assert.deepEqual(followErrors, []);
+    await followPage.close();
+    suppliedBuild = null;
+    suppliedLayers = layers;
+    polledLayers = [];
 
     const flaggedPage = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
     await flaggedPage.goto(`http://127.0.0.1:${server.address().port}/#m=${monitor}&s=4&r=4&l=2065`);
