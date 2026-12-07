@@ -30,6 +30,17 @@
   --series-chamber-temp: #ef6f4f;
   --series-plate-temp: #e8b84a;
   --series-env-flow: #9bc75b;
+  /* 3D preview. "Missing" and "no verdict" must never read as normal. */
+  --model-bg: #11151b;
+  --model-plate: #262c36;
+  --model-normal: #9aa4b2;
+  --model-missing: #3a404b;
+  --model-no-verdict: #9a7fd1;
+  --model-info: var(--accent);
+  --model-warning: var(--warn);
+  --model-critical: var(--crit);
+  --model-ring: var(--cyan);
+  --model-ghost: #8fa0b8;
   --viewer: #101319;
   --topbar: rgb(29 33 41 / 94%);
   --stage: #0b0e13;
@@ -78,6 +89,13 @@
   --series-chamber-temp: #c2452a;
   --series-plate-temp: #8a5f00;
   --series-env-flow: #4f7f1f;
+  --model-bg: #eef1f5;
+  --model-plate: #d3d9e1;
+  --model-normal: #7d8794;
+  --model-missing: #c5cbd3;
+  --model-no-verdict: #7a5bb5;
+  --model-ring: #128a92;
+  --model-ghost: #5d6c82;
   --viewer: #e3e8ef;
   --topbar: rgb(255 255 255 / 94%);
   --stage: #171b21;
@@ -1218,15 +1236,33 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 }
 .model-card { grid-area: model; align-self: stretch; display: flex; flex-direction: column; }
 .model-stage {
+  position: relative;
   flex: 1 1 auto;
   display: grid;
   place-items: center;
   min-height: 320px;
   margin-top: 8px;
+  overflow: hidden;
   border: 1px dashed var(--border);
   border-radius: 8px;
   background: var(--panel-3);
 }
+.model-stage[data-state="ready"] { border-style: solid; background: var(--model-bg); }
+/* Fills the stage; a finger's vertical travel still scrolls the page. */
+.model-stage .model-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; outline: none; touch-action: pan-y; }
+.model-stage .model-canvas:active { cursor: grabbing; }
+.model-stage .model-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.model-stage:not([data-state="ready"]) .model-canvas { display: none; }
+.model-stage[data-state="ready"] .model-empty { display: none; }
+.model-controls { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; gap: 4px; }
+.model-controls button { width: 28px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); color: var(--text); font-size: 15px; line-height: 1; cursor: pointer; }
+.model-controls button:hover { border-color: var(--border-strong); }
+.chart-legend.model-legend { height: auto; flex-wrap: wrap; justify-content: flex-start; row-gap: 2px; overflow: visible; margin-top: 6px; }
+.model-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--swatch); }
+.model-legend i.is-ghost { opacity: .45; }
+.model-controls[hidden],
+.chart-legend.model-legend[hidden],
+.model-caption[hidden] { display: none; }
 .model-empty { max-width: 44ch; margin: 0; padding: 16px; color: var(--text-dim); font-size: 12px; line-height: 1.5; text-align: center; }
 .quality-chart-card { grid-area: quality; }
 /* Two lanes when the build traced a dark curve: the areas, then the curve. */

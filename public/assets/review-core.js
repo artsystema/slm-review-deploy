@@ -966,3 +966,138 @@ export function nextPlaySpeed(current) {
   const at = PLAY_SPEEDS.indexOf(normalizePlaySpeed(current));
   return PLAY_SPEEDS[(at + 1) % PLAY_SPEEDS.length];
 }
+
+// ---------- 3D build preview ----------
+
+/**
+ * How a layer colours the part in the 3D preview, lowest first. Where one
+ * pixel covers several layers the highest rank wins, so a single flagged
+ * 0.04 mm layer stays visible at any zoom. "missing" (nothing published for
+ * that layer) outranks "normal", and "no verdict" (published but not
+ * analysed, or a severity this viewer does not know) outranks both: a gap in
+ * monitoring is never painted as a normal layer.
+ */
+export const MODEL_RANKS = Object.freeze(['normal', 'missing', 'no_verdict', 'info', 'warning', 'critical']);
+const MODEL_RANK_OF = { none: 0, clear: 0, info: 3, warning: 4, critical: 5, emergency: 5 };
+
+export function modelRank(layer) {
+  if (layer?.analysis?.status !== 'completed') return 2;
+  return MODEL_RANK_OF[severityToken(layer.analysis.severity)] ?? 2;
+}
+
+/**
+ * Per job layer (1-based `index`), the worst rank published for it, then a
+ * max-pyramid: level k holds the worst over aligned runs of 2^k layers. Packed
+ * into rows of `width` texels for one R8UI texture; `levelRows[k]` is the
+ * first row of level k.
+ */
+export function severityPyramid(layers, count, width = 4096) {
+  const total = Math.max(1, Math.floor(count) || 1);
+  let level = new Uint8Array(total).fill(1);
+  const seen = new Uint8Array(total);
+  for (const layer of layers) {
+    const position = layer?.index - 1;
+    if (!Number.isInteger(position) || position < 0 || position >= total) continue;
+    const rank = modelRank(layer);
+    level[position] = seen[position] ? Math.max(level[position], rank) : rank;
+    seen[position] = 1;
+  }
+  const levels = [];
+  for (;;) {
+    levels.push(level);
+    if (level.length === 1) break;
+    const next = new Uint8Array(Math.ceil(level.length / 2));
+    for (let index = 0; index < next.length; index += 1) {
+      next[index] = Math.max(level[2 * index], level[2 * index + 1] ?? 0);
+    }
+    level = next;
+  }
+  const levelRows = [];
+  let rows = 0;
+  for (const values of levels) {
+    levelRows.push(rows);
+    rows += Math.ceil(values.length / width);
+  }
+  const data = new Uint8Array(width * rows);
+  levels.forEach((values, k) => data.set(values, levelRows[k] * width));
+  return { width, height: rows, levels: levels.length, levelRows, data, base: levels[0] };
+}
+
+/**
+ * Decode `slm-geometry/1` (already inflated) into typed-array views.
+ *
+ * Every offset is checked against the buffer before a view is made over it:
+ * the server validated the file, but a view past the end would throw deep in
+ * the renderer instead of saying the geometry is unreadable.
+ */
+export function parseGeometry(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 12 || String.fromCharCode(...bytes.subarray(0, 4)) !== 'SLMG') {
+    throw new Error('not slm-geometry data');
+  }
+  const view = new DataView(buffer);
+  const version = view.getUint32(4, true);
+  const length = view.getUint32(8, true);
+  if (version !== 1) throw new Error(`unsupported slm-geometry version ${version}`);
+  if (length === 0 || 12 + length > bytes.length) throw new Error('slm-geometry header is truncated');
+  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + length)));
+  if (header?.format !== 'slm-geometry/1' || !Array.isArray(header.parts) || !header.parts.length) {
+    throw new Error('slm-geometry header has the wrong format');
+  }
+  const body = 12 + length;
+  const fits = (offset, size) => Number.isInteger(offset) && offset >= 0 && offset % 4 === 0
+    && body + offset + size <= bytes.length;
+  const parts = header.parts.map(part => {
+    const vertices = part.vertex_count;
+    const triangles = part.triangle_count;
+    if (!(vertices > 0) || !(triangles > 0) || !fits(part.positions_offset, vertices * 6)
+      || !fits(part.indices_offset, triangles * 12)) {
+      throw new Error(`slm-geometry part ${part.name} lies outside the file`);
+    }
+    const indices = new Uint32Array(buffer, body + part.indices_offset, triangles * 3);
+    for (const index of indices) if (index >= vertices) throw new Error(`slm-geometry part ${part.name} has an out-of-range index`);
+    return {
+      name: String(part.name),
+      positions: new Uint16Array(buffer, body + part.positions_offset, vertices * 3),
+      indices,
+      origin: part.quantization.origin.map(Number),
+      step: part.quantization.step.map(Number),
+      triangles,
+    };
+  });
+  const layers = header.layers || {};
+  const count = Number.isInteger(layers.count) ? layers.count : 0;
+  if (!fits(layers.z_offset, count * 4)) throw new Error('slm-geometry layer heights lie outside the file');
+  const z = new Float32Array(buffer, body + layers.z_offset, count);
+  return { header, parts, z, thickness: Number(layers.thickness_mm) || null };
+}
+
+/**
+ * Where the preview cuts for a 1-based layer: the top of that layer, from the
+ * job's own per-layer Z where it states one. Null when neither the job nor a
+ * uniform thickness can say.
+ */
+export function layerCutHeight(geometry, layerIndex) {
+  const thickness = geometry.thickness;
+  if (!thickness || !Number.isInteger(layerIndex) || layerIndex < 1) return null;
+  const bottom = geometry.z[layerIndex - 1];
+  if (Number.isFinite(bottom)) return bottom + thickness;
+  const first = Number.isFinite(geometry.z[0]) ? geometry.z[0] : 0;
+  return first + layerIndex * thickness;
+}
+
+/**
+ * Whether layer n's bottom is (n-1) x thickness above the first, within a
+ * quarter layer, for every layer the job states. The renderer finds a pixel's
+ * layer from its height on that assumption; a job that varies its layers
+ * makes the colouring approximate, and the card says so.
+ */
+export function uniformLayers(geometry) {
+  const { z, thickness } = geometry;
+  if (!thickness || !z.length) return false;
+  const first = Number.isFinite(z[0]) ? z[0] : 0;
+  for (let index = 0; index < z.length; index += 1) {
+    if (Number.isFinite(z[index]) && Math.abs(z[index] - (first + index * thickness)) > thickness / 4) return false;
+  }
+  return true;
+}

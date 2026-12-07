@@ -22,6 +22,7 @@ final class SessionDeletionRepository
     {
         [$monitorId, $sessionId, $expectedName, $expectedCount] = self::validate($body);
         $orphanPaths = [];
+        $geometryPaths = [];
         $orphanBytes = 0;
         $publicationCount = 0;
         $this->database->beginTransaction();
@@ -96,6 +97,34 @@ final class SessionDeletionRepository
             );
             $deleteChamber->execute(['monitor_id' => $monitorId, 'session_id' => $sessionId]);
 
+            // The session's 3D preview link, and its geometry file once no
+            // other session of the same job still points at it.
+            $geometry = $this->database->prepare(
+                'SELECT geometry_sha256 FROM session_geometry
+                 WHERE monitor_instance_id = :monitor_id AND session_local_id = :session_id FOR UPDATE'
+            );
+            $geometry->execute(['monitor_id' => $monitorId, 'session_id' => $sessionId]);
+            $geometryHash = $geometry->fetchColumn();
+            $deleteGeometryLink = $this->database->prepare(
+                'DELETE FROM session_geometry WHERE monitor_instance_id = :monitor_id AND session_local_id = :session_id'
+            );
+            $deleteGeometryLink->execute(['monitor_id' => $monitorId, 'session_id' => $sessionId]);
+            if (is_string($geometryHash)) {
+                $orphanGeometry = $this->database->prepare(
+                    'SELECT storage_path, size_bytes FROM geometry_objects go
+                     WHERE go.sha256 = :sha256
+                       AND NOT EXISTS (SELECT 1 FROM session_geometry sg WHERE sg.geometry_sha256 = go.sha256)'
+                );
+                $orphanGeometry->execute(['sha256' => $geometryHash]);
+                $orphan = $orphanGeometry->fetch();
+                if (is_array($orphan)) {
+                    $geometryPaths[] = (string) $orphan['storage_path'];
+                    $orphanBytes += (int) $orphan['size_bytes'];
+                    $this->database->prepare('DELETE FROM geometry_objects WHERE sha256 = :sha256')
+                        ->execute(['sha256' => $geometryHash]);
+                }
+            }
+
             foreach (array_chunk($candidateHashes, 400) as $chunk) {
                 $placeholders = [];
                 $parameters = [];
@@ -135,7 +164,7 @@ final class SessionDeletionRepository
 
         $filesDeleted = 0;
         $fileErrors = 0;
-        foreach ($orphanPaths as $path) {
+        foreach ([...$orphanPaths, ...$geometryPaths] as $path) {
             try {
                 if ($this->mediaStore->deleteObject($path)) {
                     $filesDeleted++;
@@ -152,6 +181,7 @@ final class SessionDeletionRepository
             'session_name' => $expectedName,
             'publications_deleted' => $publicationCount,
             'media_objects_deleted' => count($orphanPaths),
+            'geometry_objects_deleted' => count($geometryPaths),
             'media_bytes_released' => $orphanBytes,
             'media_files_deleted' => $filesDeleted,
             'media_file_errors' => $fileErrors,
