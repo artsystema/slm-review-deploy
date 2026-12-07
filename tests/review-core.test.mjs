@@ -24,6 +24,7 @@ it('keeps held area episodes distinct from current warnings and missing readings
 import {
   areaSeries,
   argonSeries,
+  buildRailHover,
   chartLayerPosition,
   clampWindow,
   curveSeries,
@@ -50,6 +51,9 @@ import {
   longPauses,
   nextFinding,
   niceTicks,
+  nextPlaySpeed,
+  normalizePlaySpeed,
+  PLAY_SPEEDS,
   scrollOffsetFor,
   scrubScale,
   severityColumns,
@@ -840,6 +844,37 @@ describe('the build behind the layers', () => {
   it('has nothing to select when nothing is held or nothing is known', () => {
     assert.equal(layerNearestBuildFraction([], 100, 0.5), null);
     assert.equal(layerNearestBuildFraction(layers, 0, 0.5), null);
+  });
+
+  it('names the held layer under the rail pointer, and only that one', () => {
+    // On layer 11 exactly, and within a pixel's worth of layers of it.
+    assert.deepEqual(buildRailHover(layers, 100, 0.11), { index: 11, layer: layers[1] });
+    assert.deepEqual(buildRailHover(layers, 100, 0.13, 2.5), { index: 11, layer: layers[1] });
+    // Into the gap and past the newest layer: the position itself, with no
+    // layer to borrow a capture time from.
+    assert.deepEqual(buildRailHover(layers, 100, 0.25), { index: 25, layer: null });
+    assert.deepEqual(buildRailHover(layers, 100, 0.8), { index: 80, layer: null });
+    // The ends of the rail are layer 1 and the last layer, never 0 or past it.
+    assert.deepEqual(buildRailHover([], 100, 0), { index: 1, layer: null });
+    assert.deepEqual(buildRailHover([], 100, 1), { index: 100, layer: null });
+    assert.equal(buildRailHover(layers, 0, 0.5), null);
+  });
+});
+
+describe('playback speed', () => {
+  it('runs from half the original pace up to double, then round again', () => {
+    assert.deepEqual([...PLAY_SPEEDS], [0.5, 1, 2]);
+    assert.equal(nextPlaySpeed(1), 2);
+    assert.equal(nextPlaySpeed(2), 0.5);
+    assert.equal(nextPlaySpeed(0.5), 1);
+  });
+
+  it('falls back to the original pace for anything it did not offer', () => {
+    assert.equal(normalizePlaySpeed('0.5'), 0.5);
+    assert.equal(normalizePlaySpeed(null), 1);
+    assert.equal(normalizePlaySpeed('fast'), 1);
+    assert.equal(normalizePlaySpeed(0.25), 1);
+    assert.equal(nextPlaySpeed('junk'), 2);
   });
 });
 

@@ -901,3 +901,42 @@ export function layerNearestBuildFraction(layers, total, fraction) {
   }
   return best;
 }
+
+/**
+ * What the build rail says about the point under the pointer: the build's
+ * layer number there, and the held layer for it if there is one.
+ *
+ * The rail spans layers not held here, and a hover over the not-yet-printed
+ * part must not borrow the newest layer's time as if it were that point's. A
+ * held layer counts only when it is within `slack` layers of the pointer --
+ * one pixel's worth of the build, below which the pointer cannot tell the two
+ * apart; elsewhere `layer` is null and `index` is the position itself.
+ */
+export function buildRailHover(layers, total, fraction, slack = 1) {
+  if (!Number.isFinite(total) || total < 1) return null;
+  const target = fraction * total;
+  const nearest = layerNearestBuildFraction(layers, total, fraction);
+  const held = nearest && Math.abs(nearest.index - target) <= Math.max(1, slack) ? nearest : null;
+  return {
+    index: held ? held.index : Math.min(total, Math.max(1, Math.round(target))),
+    layer: held,
+  };
+}
+
+/**
+ * Playback speeds, as multiples of the original pace of one layer per
+ * PLAY_INTERVAL_MS. Half speed is the slowest asked for.
+ */
+export const PLAY_SPEEDS = Object.freeze([0.5, 1, 2]);
+
+/** A stored or typed speed, or the original pace when it is not one of ours. */
+export function normalizePlaySpeed(value) {
+  const speed = Number(value);
+  return PLAY_SPEEDS.includes(speed) ? speed : 1;
+}
+
+/** The speed a press of the speed button moves to: up, then round to the slowest. */
+export function nextPlaySpeed(current) {
+  const at = PLAY_SPEEDS.indexOf(normalizePlaySpeed(current));
+  return PLAY_SPEEDS[(at + 1) % PLAY_SPEEDS.length];
+}

@@ -30,7 +30,6 @@
   --series-pressure: #c98bdb;
   --series-chamber-temp: #ef6f4f;
   --series-plate-temp: #e8b84a;
-  --series-humidity: #3fbfae;
   --series-env-flow: #9bc75b;
   --viewer: #101319;
   --topbar: rgb(29 33 41 / 94%);
@@ -81,7 +80,6 @@
   --series-pressure: #9a4fb0;
   --series-chamber-temp: #c2452a;
   --series-plate-temp: #8a5f00;
-  --series-humidity: #0f8577;
   --series-env-flow: #4f7f1f;
   --viewer: #e3e8ef;
   --topbar: rgb(255 255 255 / 94%);
@@ -421,7 +419,7 @@ body.chamber-lightbox-active { overflow: hidden; }
 .selected-grid {
   display: grid;
   grid-template-areas: "chamber viewer" "notice viewer" "details viewer";
-  grid-template-columns: minmax(320px, 540px) minmax(0, 1fr);
+  grid-template-columns: minmax(580px, 650px) minmax(0, 1fr);
   grid-template-rows: auto auto 1fr;
   gap: 10px;
   align-items: stretch;
@@ -905,9 +903,11 @@ body.chamber-lightbox-active { overflow: hidden; }
 .navigator-grip-end { right: -2px; }
 .navigator.is-whole .navigator-window { opacity: 0.35; }
 
+/* Three columns so the transport stays on the middle of the frame with the
+   speed control off to its right; a phone goes back to a wrapping row. */
 .timeline-foot {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   justify-content: center;
   gap: 10px;
@@ -926,8 +926,8 @@ body.chamber-lightbox-active { overflow: hidden; }
    things this page is read for, but the targets are sized for a thumb. */
 .transport-button {
   display: grid;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   flex: 0 0 auto;
   place-items: center;
   padding: 0;
@@ -941,7 +941,7 @@ body.chamber-lightbox-active { overflow: hidden; }
 .transport-button:hover:not(:disabled) { background: rgb(255 255 255 / 6%); color: var(--text); }
 .transport-button:disabled { opacity: 0.3; cursor: default; }
 .transport-button[aria-pressed="true"] { color: var(--accent); }
-.transport-button svg { width: 18px; height: 18px; fill: currentcolor; }
+.transport-button svg { width: 20px; height: 20px; fill: currentcolor; }
 .transport-button .icon-pause,
 .transport-button[aria-pressed="true"] .icon-play { display: none; }
 .transport-button[aria-pressed="true"] .icon-pause { display: inline; }
@@ -957,6 +957,26 @@ body.chamber-lightbox-active { overflow: hidden; }
    come up to full strength, so hovering does not disguise what they are. */
 .transport-button.is-finding:hover:not(:disabled) { opacity: 1; color: var(--warn); }
 .transport-button.is-finding:disabled { color: var(--text-dim); opacity: 0.28; }
+
+.timeline-foot > .transport { grid-column: 2; }
+
+/* Beside the transport, not inside it: the transport is symmetric about its
+   middle, and on a narrow phone this is the control that may wrap. */
+.speed-button {
+  grid-column: 3;
+  justify-self: end;
+  width: auto;
+  min-width: 44px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.speed-button[data-speed]:not([data-speed="1"]) { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); }
 
 .evidence-card { display: flex; padding: 12px; flex-direction: column; gap: 12px; }
 
@@ -1201,8 +1221,8 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 .curve-chart-card { grid-area: curve; }
 .argon-chart-card { grid-area: argon; }
 .scan-chart-card { grid-area: scan; }
-/* Up to six lanes over one layer axis: taller than the paired cards, full width. */
-.chart-card.chamber-log-card canvas { height: 380px; }
+/* Up to five lanes over one layer axis: taller than the paired cards, full width. */
+.chart-card.chamber-log-card canvas { height: 320px; }
 .chamber-log-age:empty { display: none; }
 .chamber-log-age[data-state="stale"] { color: var(--warn); font-weight: 600; }
 .metrics-grid[data-layout="quality-curve"] { grid-template-areas: "quality quality" "curve curve"; }
@@ -1249,7 +1269,27 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 .delete-session-actions button { min-height: 36px; }
 .chart-card { position: relative; min-height: 210px; padding: 10px 12px 8px; }
 .chart-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.chart-heading strong { color: var(--accent); font-size: 21px; line-height: 1; font-variant-numeric: tabular-nums; }
+/* The chart's headline reading, as a pill like the selected layer's severity
+   badge. Not upper-cased as that badge is: these carry units, and mbar, MPa
+   and s are not MBAR, MPA and S. */
+.chart-heading strong {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
 
 /* Scoped to the charts. As a bare `canvas` rule this also caught the scrubber's
    canvas, which inherited a 6px top margin and hung that far out of the bottom
@@ -1450,9 +1490,12 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
   .chart-card { min-height: 200px; }
   .session-maintenance { align-items: stretch; flex-direction: column; }
   .scrubber { height: 78px; }
-  /* The row holds the six controls alone, so a phone gets the larger target. */
-  .transport-button { width: 40px; height: 40px; }
-  .transport-button svg { width: 19px; height: 19px; }
+  /* Six controls and the speed pill, so a phone gets the larger target; the
+     pill wraps under them on the narrowest screens rather than overflow. */
+  .timeline-foot { display: flex; flex-wrap: wrap; }
+  .transport-button { width: 42px; height: 42px; }
+  .transport-button svg { width: 20px; height: 20px; }
+  .speed-button { width: auto; height: 34px; }
   .navigator { height: 48px; }
   .filmstrip { min-height: 96px; }
 }
@@ -1537,6 +1580,12 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 .build-rail-mark[hidden] {
   display: none;
 }
+
+/* The scrubber's bubble, over the rail: which layer is under the pointer and
+   when it was captured, or that it has not arrived. It sits over the name row
+   while shown, which is only while the pointer is on the track. */
+.build-rail-bubble { bottom: calc(100% + 5px); }
+.build-rail-bubble[data-severity="missing"] { color: var(--text-dim); border-style: dashed; }
 
 .build-rail-count {
   display: flex;
