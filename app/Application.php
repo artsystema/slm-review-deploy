@@ -16,6 +16,7 @@ final class Application
         private ReviewRepository $review,
         private LayerReviewRepository $layerReviews,
         private SessionDeletionRepository $sessionDeletion,
+        private GeometryRepository $geometry,
         private MediaStore $mediaStore,
     ) {
     }
@@ -34,6 +35,7 @@ final class Application
             new ReviewRepository($database),
             new LayerReviewRepository($database),
             new SessionDeletionRepository($database, $mediaStore),
+            new GeometryRepository($database, $mediaStore),
             $mediaStore,
         );
         try {
@@ -96,6 +98,47 @@ final class Application
                 throw new HttpError(422, 'since must be a cursor this API returned');
             }
             Response::json(200, $this->chamberLayers->forSession($monitorId, (int) $sessionId, $since));
+        }
+        if ($method === 'POST' && $path === '/api/v1/ingest/session-geometry') {
+            // A session's job geometry, linked by hash. "missing" asks the
+            // agent to upload the file and link again.
+            $this->requireIngestToken($request);
+            $body = $request->jsonBody(4096);
+            Response::json(200, ['status' => $this->geometry->link($body['value'])]);
+        }
+        if ($method === 'PUT' && preg_match('#^/api/v1/ingest/geometry/([0-9a-f]{64})$#D', $path, $matches) === 1) {
+            $this->requireIngestToken($request);
+            $declaredHash = $request->header('X-Content-SHA256');
+            if (!is_string($declaredHash) || !hash_equals($matches[1], $declaredHash)) {
+                throw new HttpError(422, 'X-Content-SHA256 does not match URL');
+            }
+            if (strtolower($request->header('Content-Type') ?? '') !== GeometryRepository::MEDIA_TYPE) {
+                throw new HttpError(415, 'Content-Type must be ' . GeometryRepository::MEDIA_TYPE);
+            }
+            $this->geometry->store($matches[1], $request->body(GeometryRepository::MAX_COMPRESSED_BYTES));
+            Response::json(201, ['status' => 'stored']);
+        }
+        if ($method === 'GET' && $path === '/api/v1/geometry') {
+            // The part geometry for one session's 3D preview, or null before
+            // the monitor has published any. Behind the site's access control.
+            $monitorId = self::monitorQuery($request);
+            $sessionId = self::positiveQuery($request, 'session_id', true);
+            Response::json(200, [
+                'geometry' => $this->geometry->forSession($monitorId, (int) $sessionId, $request->basePath()),
+            ]);
+        }
+        if ($method === 'GET' && preg_match('#^/api/v1/geometry/([0-9a-f]{64})$#D', $path, $matches) === 1) {
+            $object = $this->geometry->object($matches[1]);
+            if ($object === null) {
+                throw new HttpError(404, 'geometry is unavailable');
+            }
+            $file = $this->mediaStore->absolutePath($object['path']);
+            if (!is_file($file)) {
+                throw new HttpError(404, 'geometry object is unavailable');
+            }
+            // Served as stored, still gzip: the viewer inflates it itself, so
+            // no proxy or server compression setting can change what it reads.
+            Response::media($file, GeometryRepository::MEDIA_TYPE, $object['size']);
         }
         if ($method === 'POST' && $path === '/api/v1/ingest/publications') {
             $this->requireIngestToken($request);
@@ -580,7 +623,7 @@ final class Application
       </section>
       <article id="chamber-log-card" class="panel chart-card chamber-log-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="chamber_log.eyebrow">PRINTER PROCESS LOG</p><h2 data-i18n="chamber_log.title">Chamber atmosphere</h2></div><strong id="chamber-log-label">--</strong></div><div id="chamber-log-legend" class="chart-legend"></div><canvas id="chamber-log-chart" height="320" aria-label="Chamber atmosphere chart" data-i18n-aria="chamber_log.aria"></canvas><p class="chart-note"><span id="chamber-log-age" class="chamber-log-age" data-state="fresh"></span> <span data-i18n="chamber_log.note">From the printer’s own job log, summarised per printer layer: the line is the layer’s mean, the shaded band its lowest to highest reading, so a short spike inside a layer still shows. Supply-side readings (inlet pressure and flow, filter) are left out. A missing reading is a gap, never zero.</span></p></article>
       <section id="metrics-grid" class="metrics-grid" data-layout="quality-only">
-        <article id="model-card" class="panel chart-card model-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="model.eyebrow">JOB GEOMETRY · EXPERIMENTAL</p><h2 data-i18n="model.title">3D preview</h2></div><strong id="model-label" data-i18n="model.unavailable">not available</strong></div><div class="model-stage"><p class="model-empty" data-i18n="model.empty">The parts from the printer’s job file will appear here, cut at the selected layer and shaded by each layer’s result. Their geometry is not published to this site yet.</p></div></article>
+        <article id="model-card" class="panel chart-card model-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="model.eyebrow">JOB GEOMETRY · EXPERIMENTAL</p><h2 data-i18n="model.title">3D preview</h2></div><strong id="model-label">not available</strong></div><div id="model-stage" class="model-stage" data-state="absent"><p id="model-empty" class="model-empty">The parts from the printer’s job file will appear here, cut at the selected layer and shaded by each layer’s result. Their geometry is not published to this site yet.</p><div id="model-controls" class="model-controls" hidden><button type="button" id="model-zoom-in" aria-label="Zoom in" data-i18n-aria="model.zoom_in">+</button><button type="button" id="model-zoom-out" aria-label="Zoom out" data-i18n-aria="model.zoom_out">−</button><button type="button" id="model-reset" aria-label="Reset view" data-i18n-aria="model.reset">⟲</button></div></div><div id="model-legend" class="chart-legend model-legend" hidden></div><p id="model-caption" class="chart-note model-caption" hidden></p></article>
         <article class="panel chart-card quality-chart-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="quality.eyebrow">MEASURED PER LAYER</p><h2 data-i18n="quality.title">Defect area</h2></div><strong id="defect-label">--</strong></div><div id="defect-legend" class="chart-legend"></div><canvas id="defect-chart" height="168" aria-label="Defect area chart" data-i18n-aria="quality.aria"></canvas><p id="defect-note" class="chart-note"></p></article>
         <article id="argon-chart-card" class="panel chart-card argon-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="argon_chart.eyebrow">CAPTURED WITH LAYER</p><h2 data-i18n="argon_chart.title">Argon channels</h2></div><strong id="argon-label">--</strong></div><div id="argon-legend" class="chart-legend"></div><canvas id="argon-chart" height="168" aria-label="Argon snapshot chart" data-i18n-aria="argon_chart.aria"></canvas><p class="chart-note" data-i18n="argon_chart.note">Values are never interpolated. On a build longer than this chart is wide, each pixel column shows the highest and lowest reading in it, and becomes a gap only where the whole column was unreadable.</p></article>
         <article id="scan-chart-card" class="panel chart-card scan-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="scan_chart.eyebrow">PRINTER TIMING</p><h2 data-i18n="scan_chart.title">Time per layer</h2></div><strong id="scan-label">--</strong></div><div id="scan-legend" class="chart-legend"></div><canvas id="scan-chart" height="168" aria-label="Time per layer chart" data-i18n-aria="scan_chart.aria"></canvas><p class="chart-note" data-i18n="scan_chart.note">Measured scan: previous layer’s after-recoat photo to this layer’s after-exposure photo, live watch only. Plan: the job file. Cycle: between consecutive layers’ captures. Layers planned at 0 s (nothing to expose) are skipped; other gaps are not recorded, never zero. The axis is capped at the 98th percentile.</p></article>

@@ -1,4 +1,5 @@
 import {
+  MODEL_RANKS,
   areaSeries,
   argonSeries,
   buildRailHover,
@@ -31,12 +32,17 @@ import {
   recordedChannels,
   scanSeries,
   isFlagged,
+  layerCutHeight,
+  modelRank,
+  parseGeometry,
   scrollOffsetFor,
   scrubScale,
   severityColumns,
+  severityPyramid,
   severityToken,
   tickDecimals,
   timeBasis,
+  uniformLayers,
   visibleWindow,
   visibleBuildEta,
   windowAround,
@@ -61,9 +67,12 @@ import {
 // the time-per-layer chart added scanSeries/quantile and more keys (-2),
 // then skipped planned-0 layers (-3).
 // 2026-12-07: build-rail hover and playback speed helpers, and their keys;
-// then 4x playback, the curve's bed share and the 3D card's keys (-2).
-} from './review-core.js?v=20261207-2';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261207-2';
+// then 4x playback, the curve's bed share and the 3D card's keys (-2);
+// then the 3D preview's geometry helpers and keys (-3). review-3d.js has no
+// imports of its own, so it carries a token only here.
+} from './review-core.js?v=20261207-3';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261207-3';
+import { createModelView } from './review-3d.js?v=20261207-3';
 import { createDecisionPanel } from './decision-panel.js?v=20261206';
 
 const LANGUAGE_KEY = 'slm-review-language';
@@ -564,6 +573,7 @@ function setTheme(next, persist = true) {
     renderScanChart();
   }
   renderChamberLogChart();
+  model.view?.setColors(modelColors());
 }
 
 function setLanguage(next) {
@@ -1265,6 +1275,7 @@ async function loadLayers() {
     // Every way of changing session passes through here; the chamber log
     // follows, and starts empty rather than drawing the last session's rows.
     if (chamberLogKey() !== chamberLog.key) loadChamberLog(true);
+    loadGeometry();
     reportCounts();
     render();
     // The address bar is the share affordance, so it carries a usable link from
@@ -1490,6 +1501,9 @@ async function poll() {
     // job-bearing layer landed has none until one does.
     const build = normalizeBuild(payload.build);
     if (build) state.build = build;
+    // Not yet published, or a download that failed: look again now and then.
+    if ((model.status === 'absent' || model.status === 'error')
+      && Date.now() - model.checkedAt > MODEL_RECHECK_MS) loadGeometry();
     if (added) {
       applyStageAspect();
       const last = state.layers.at(-1);
@@ -1597,6 +1611,7 @@ function renderSelection() {
   markSelectedChip();
   positionPlayhead();
   drawChartSelection();
+  updateModelCut();
 }
 
 /** Everything above, plus the parts that change only when layers arrive. */
@@ -1609,6 +1624,8 @@ function render() {
   renderArgonChart();
   renderScanChart();
   renderChamberLogChart();
+  updateModelRanks();
+  renderModel();
   renderSelection();
 }
 
@@ -3991,6 +4008,199 @@ function drawLine(context, points, frame, lane, color, stepped = false, dash = [
   if (open) context.stroke();
   context.setLineDash([]);
 }
+
+// ---------- 3D build preview ----------
+
+// Geometry for the session's job, if the monitor has published one. Looked up
+// on every session load and, while it is still absent or its download failed,
+// again every few minutes: a build's geometry usually lands a minute or two
+// after its first layers. A file once loaded is kept by its hash for the life
+// of the page.
+const MODEL_RECHECK_MS = 5 * 60 * 1000;
+const modelStage = el('model-stage');
+const modelLabel = el('model-label');
+const modelEmpty = el('model-empty');
+const modelCaption = el('model-caption');
+const modelLegend = el('model-legend');
+const modelControls = el('model-controls');
+const model = {
+  status: 'absent',
+  key: null,
+  info: null,
+  geometry: null,
+  uniform: true,
+  error: '',
+  checkedAt: 0,
+  token: 0,
+  view: null,
+  files: new Map(),
+};
+
+function modelViewer() {
+  if (model.view) return model.view;
+  model.view = createModelView(modelStage, {
+    onStatus(status, error) {
+      if (status === 'ready') model.status = model.geometry ? 'ready' : model.status;
+      else {
+        model.status = status;
+        model.error = error?.message || '';
+      }
+      renderModel();
+    },
+  });
+  if (!model.view.supported && model.status !== 'failed') model.status = 'unsupported';
+  return model.view;
+}
+
+async function loadGeometry() {
+  const chosen = currentSelection();
+  const key = chosen && chosen.session !== null ? `${chosen.monitor}:${chosen.session}` : null;
+  const token = ++model.token;
+  if (key !== model.key) {
+    model.key = key;
+    model.info = null;
+    model.geometry = null;
+    model.status = 'absent';
+    renderModel();
+  }
+  model.checkedAt = Date.now();
+  if (key === null) return;
+  try {
+    const parameters = new URLSearchParams({ monitor_instance_id: chosen.monitor, session_id: chosen.session });
+    const { geometry: info } = await api(`/api/v1/geometry?${parameters}`, { cache: 'no-store' });
+    if (token !== model.token) return;
+    if (!info) {
+      model.status = 'absent';
+      renderModel();
+      return;
+    }
+    if (model.info?.sha256 === info.sha256 && model.geometry) return;
+    model.info = info;
+    if (typeof DecompressionStream !== 'function' || !modelViewer().supported) {
+      model.status = model.status === 'failed' ? 'failed' : 'unsupported';
+      renderModel();
+      return;
+    }
+    model.status = 'loading';
+    renderModel();
+    let parsed = model.files.get(info.sha256);
+    if (!parsed) {
+      const response = await fetch(info.url, { credentials: 'same-origin' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const inflated = response.body.pipeThrough(new DecompressionStream('gzip'));
+      parsed = parseGeometry(await new Response(inflated).arrayBuffer());
+      model.files.clear();
+      model.files.set(info.sha256, parsed);
+    }
+    if (token !== model.token) return;
+    model.geometry = parsed;
+    model.uniform = uniformLayers(parsed);
+    model.status = 'ready';
+    model.view.setColors(modelColors());
+    model.view.setGeometry(parsed);
+    updateModelRanks();
+    updateModelCut();
+    renderModel();
+  } catch (error) {
+    if (token !== model.token) return;
+    model.status = 'error';
+    model.error = error.message;
+    renderModel();
+  }
+}
+
+/** The colour tokens as linear-ish [r, g, b] in 0..1, read through a 2D context. */
+function rgbOf(name) {
+  const probe = rgbOf.context || (rgbOf.context = document.createElement('canvas').getContext('2d'));
+  probe.fillStyle = '#000';
+  probe.fillStyle = cssColor(name) || '#888';
+  const value = probe.fillStyle;
+  if (value.startsWith('#')) return [1, 3, 5].map(at => parseInt(value.slice(at, at + 2), 16) / 255);
+  const channels = value.match(/[\d.]+/g) || ['136', '136', '136'];
+  return channels.slice(0, 3).map(channel => Number(channel) / 255);
+}
+
+function modelColors() {
+  return {
+    palette: ['--model-normal', '--model-missing', '--model-no-verdict', '--model-info', '--model-warning', '--model-critical'].map(rgbOf),
+    ring: rgbOf('--model-ring'),
+    ghost: rgbOf('--model-ghost'),
+    plate: rgbOf('--model-plate'),
+    background: rgbOf('--model-bg'),
+  };
+}
+
+function updateModelRanks() {
+  if (!model.geometry || !model.view) return;
+  const count = model.geometry.z.length || state.build?.total || 1;
+  model.view.setRanks(severityPyramid(state.layers, count));
+}
+
+function updateModelCut() {
+  if (!model.geometry || !model.view) return;
+  const layer = selected();
+  const height = layer ? layerCutHeight(model.geometry, layer.index) : null;
+  model.view.setCut(height ?? model.geometry.header.bounds.max[2], layer ? modelRank(layer) : 0);
+  renderModelLabel();
+}
+
+function renderModelLabel() {
+  const layer = selected();
+  if (model.status === 'ready' && layer) {
+    const height = layerCutHeight(model.geometry, layer.index);
+    modelLabel.textContent = height === null
+      ? t('model.cut_unknown', { layer: layer.index })
+      : t('model.cut', { layer: layer.index, z: height.toLocaleString(localeFor(language), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) });
+  } else if (model.status === 'loading') modelLabel.textContent = t('model.loading');
+  else if (model.status === 'absent') modelLabel.textContent = t('model.unavailable');
+  else modelLabel.textContent = t('model.label_error');
+}
+
+function renderModel() {
+  const ready = model.status === 'ready';
+  modelStage.dataset.state = model.status;
+  modelControls.hidden = !ready;
+  modelLegend.hidden = !ready;
+  modelCaption.hidden = !ready;
+  const messages = {
+    absent: t('model.empty'),
+    loading: t('model.loading'),
+    unsupported: t('model.unsupported'),
+    failed: t('model.failed', { error: model.error }),
+    lost: t('model.lost'),
+    error: t('model.load_failed', { error: model.error }),
+  };
+  modelEmpty.textContent = messages[model.status] ?? '';
+  renderModelLabel();
+  if (!ready) return;
+  const header = model.geometry.header;
+  const triangles = model.geometry.parts.reduce((sum, part) => sum + part.triangles, 0)
+    .toLocaleString(localeFor(language));
+  const cell = header.simplification?.cell_mm;
+  modelCaption.textContent = [
+    t('model.caption', { job: header.job_name || model.info?.job_name || '?' }),
+    cell ? t('model.simplified', { cell: cell.toLocaleString(localeFor(language)), triangles }) : t('model.exact', { triangles }),
+    model.uniform ? '' : t('model.nonuniform'),
+    t('model.hint'),
+  ].filter(Boolean).join(' ');
+  const entries = [
+    ...MODEL_RANKS.map(rank => [`model.legend.${rank}`, `--model-${rank.replace('_', '-')}`, '']),
+    ['model.legend.current', '--model-ring', ''],
+    ['model.legend.ghost', '--model-ghost', 'is-ghost'],
+  ];
+  modelLegend.replaceChildren(...entries.map(([key, color, extra]) => {
+    const item = document.createElement('span');
+    const swatch = document.createElement('i');
+    swatch.style.setProperty('--swatch', `var(${color})`);
+    if (extra) swatch.className = extra;
+    item.append(swatch, t(key));
+    return item;
+  }));
+}
+
+el('model-zoom-in').addEventListener('click', () => model.view?.zoomBy(1.25));
+el('model-zoom-out').addEventListener('click', () => model.view?.zoomBy(1 / 1.25));
+el('model-reset').addEventListener('click', () => model.view?.resetView());
 
 // ---------- wiring ----------
 

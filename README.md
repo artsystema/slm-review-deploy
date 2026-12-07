@@ -91,7 +91,8 @@ paths are examples only; substitute the cPanel account's actual home path.
    `migrations/010_layer_summary_dark_curve.sql`, then
    `migrations/011_layer_summary_scan_time.sql`, then
    `migrations/012_chamber_layers.sql`, then
-   `migrations/013_layer_summary_curve_scale.sql`,
+   `migrations/013_layer_summary_curve_scale.sql`, then
+   `migrations/014_session_geometry.sql`,
    with phpMyAdmin into the new database.
    Later migrations are required when upgrading an existing install:
    002 adds the index behind the build-ordered timeline, 003 records which
@@ -124,6 +125,12 @@ paths are examples only; substitute the cPanel account's actual home path.
    the missing column. Older rows are backfilled from their manifests in the
    same bounded batches (summary version 5); a manifest without the area
    leaves the curve lane empty for that layer rather than guessing a scale.
+   Import 014 before deploying the code that reads it: it adds the two tables
+   behind the **3D preview** card (`geometry_objects`, `session_geometry`).
+   Without it the card's request fails and shows an error, and geometry
+   delivery from the sync agent is retried; layer ingest and the rest of the
+   viewer are unaffected. It needs no backfill: a session has a preview only
+   once its monitor publishes one.
 
    **Deploy this service before the monitor that sends `run.mode`.** The
    validator accepts the field as optional, so a reviewer updated first is happy
@@ -188,8 +195,9 @@ available under the collapsed **Technical details** section.
 Below the printer log, the **3D preview** card takes the left half of the
 screen and the build charts -- Defect area, Argon channels, Time per layer --
 stack in the right half; below 980 px they form one column, 3D card first. The
-3D card is a labelled placeholder until job geometry is published to this site
-(see `docs/research-log.md`, 2026-12-07). An Argon or Time card is hidden when
+3D card shows the job's parts cut at the selected layer once the monitor has
+published them, and says so until then (see "3D build preview" below). An
+Argon or Time card is hidden when
 that session never recorded the corresponding data.
 
 The dark curve has no card of its own. Where a build traced one, the Defect
@@ -221,8 +229,9 @@ layer has no images, so a click there selects nothing.
 The bottom of the main viewer offers **Delete this ended test session** for a
 named session with a delivered end marker. This works for older ended sessions
 as well as new ones after deployment; there is no new per-session metadata to
-retrofit. It removes only the remote review copy, its review events, and media
-objects that no other publication uses. Local monitor layers, outbox bundles,
+retrofit. It removes only the remote review copy, its review events, its 3D preview
+link, and media and geometry objects that no other publication or session
+uses. Local monitor layers, outbox bundles,
 and the sync ledger are unchanged.
 
 Deletion is disabled until private `config.php` defines a separate random
@@ -678,6 +687,65 @@ pixels rather than the layers:
   build in progress is watched through its newest layers. The notice says the
   timeline was cut and that the figures cover only what it lists.
 
+## 3D build preview
+
+The card left of the charts shows the job's parts as the printer's job file
+describes them, cut at the selected layer's height and shaded by what the
+monitor reported for every layer below it. It is labelled experimental, and
+its caption says what it is: the job's plan, not the part as built.
+
+Where it comes from. While a session watches an FTP job folder, the monitor
+reads the loaded job's `Parts_Supports_3mf/` folder on the printer
+(read-only: one listing, then RETR of the part files; supports are skipped by
+name and never downloaded), simplifies the parts to at most 200,000 triangles,
+keeps the result under `data/job_geometry/` (the printer holds only the
+loaded job, so it cannot be fetched later) and writes one entry to the review
+outbox. The sync agent links it to the session, uploading the file only when
+this site does not already hold it. The file is `slm-geometry/1`: a small
+JSON header (job, bounds, per-layer Z, parts, simplification) and quantised
+vertex and index arrays, gzipped, about a megabyte for a large part.
+
+What it shows:
+
+- **Cut height** is the top of the selected layer from the job's own `<Z>`
+  table, not layer × thickness. The heading shows it (`layer 2056 · z 82.24
+  mm`). The camera's layer number is taken as the job's layer number, as the
+  ETA already assumes; the caption says so.
+- **Below the cut**, each band is the worst result published for the layers it
+  covers. Ranks, lowest to highest: normal, *no layer published*, *no
+  verdict*, info, warning, critical. A layer the monitor did not publish, or
+  could not judge, is never drawn as normal. When zoomed out, one pixel can
+  cover many layers; it takes the worst of them, so a single flagged 0.04 mm
+  layer stays visible.
+- **The cut face** is the selected layer's cross-section, filled in that
+  layer's own colour (the selection colour for a normal layer).
+- **Above the cut** is a faint ghost: what is still to be printed.
+- Drag to turn, Ctrl + wheel or the buttons to zoom, double-click to reset. A
+  plain wheel scrolls the page. With the canvas focused, the arrow keys turn
+  the view instead of stepping layers.
+
+States: *not available* until the monitor publishes geometry for the session
+(the page checks again every five minutes while it is open, and likewise after
+a download that failed), *loading*, and
+explicit messages when WebGL2 is missing, the file cannot be read, or the
+graphics context is lost. Nothing is drawn from a guess.
+
+Requests: `GET /api/v1/geometry?monitor_instance_id=…&session_id=…` returns
+the session's `geometry` descriptor or `null`; `GET /api/v1/geometry/<sha256>`
+serves the stored file as-is (still gzip, immutable cache), and the browser
+inflates it. Ingest is `POST /api/v1/ingest/session-geometry` and
+`PUT /api/v1/ingest/geometry/<sha256>` with the ingest token. The upload is
+checked before it is stored: at most 16 MiB compressed and 64 MiB inflated
+(inflated in steps, so a bomb is refused early), the `SLMG` magic, version 1,
+the header's shape, and every part's arrays inside the body. A link is
+newest-wins on its `created_at`, so a monitor that rebuilds the preview
+replaces it and a delayed old link does not.
+
+Limits to keep in mind: simplification keeps the shape, not fine features;
+only parts are shown, never supports; and a job whose parts change after the
+session starts keeps the preview it was first given until the monitor
+publishes a newer one.
+
 ## Layout
 
 ```text
@@ -690,7 +758,9 @@ remote-review/
 
 Media objects are stored outside the web root and are served only through the
 read API after the cPanel directory protection challenge. They are deduplicated
-by SHA-256. The original manifest JSON is retained together with normalized
+by SHA-256. 3D preview files sit beside them as
+`geometry/<aa>/<sha256>.slmg.gz`, also by hash, and are served the same way.
+The original manifest JSON is retained together with normalized
 fields. The service accepts only the fixed roles declared by the bundle
 contract, including raw-before, raw-after, diagnostic overlay,
 illumination-flattened, bounded detector stages, thumbnail, and legacy key-view.

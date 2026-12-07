@@ -33,6 +33,26 @@ final class MediaStore
             throw new HttpError(422, 'uploaded key view is not a JPEG');
         }
         $relative = 'objects/' . substr($expectedSha256, 0, 2) . '/' . $expectedSha256 . '.jpg';
+        return $this->storeObject($relative, $expectedSha256, $contents);
+    }
+
+    /**
+     * A job's part geometry (slm-geometry/1, gzip), checked by the caller.
+     *
+     * Kept apart from the JPEG objects so neither path pattern can be used to
+     * reach the other kind.
+     */
+    public function storeGeometry(string $expectedSha256, string $contents): StoredMedia
+    {
+        if (!hash_equals($expectedSha256, hash('sha256', $contents))) {
+            throw new HttpError(422, 'geometry SHA-256 does not match uploaded content');
+        }
+        $relative = 'geometry/' . substr($expectedSha256, 0, 2) . '/' . $expectedSha256 . '.slmg.gz';
+        return $this->storeObject($relative, $expectedSha256, $contents);
+    }
+
+    private function storeObject(string $relative, string $expectedSha256, string $contents): StoredMedia
+    {
         $destination = $this->pathFor($relative);
         $directory = dirname($destination);
         if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) {
@@ -76,7 +96,8 @@ final class MediaStore
 
     private function pathFor(string $relativePath): string
     {
-        if (preg_match('/^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\.jpg$/D', $relativePath) !== 1) {
+        if (preg_match('/^objects\/[0-9a-f]{2}\/[0-9a-f]{64}\.jpg$/D', $relativePath) !== 1
+            && preg_match('/^geometry\/[0-9a-f]{2}\/[0-9a-f]{64}\.slmg\.gz$/D', $relativePath) !== 1) {
             throw new RuntimeException('invalid private media path');
         }
         return rtrim($this->storageDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $relativePath;

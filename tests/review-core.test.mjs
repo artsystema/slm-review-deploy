@@ -1003,3 +1003,101 @@ describe('areaSeries', () => {
     assert.deepEqual(area.unrenewed, [0.002, null, 0]);
   });
 });
+
+// ---------- 3D build preview ----------
+
+import { gunzipSync } from 'node:zlib';
+import { readFileSync as readFixture } from 'node:fs';
+import {
+  MODEL_RANKS,
+  layerCutHeight,
+  modelRank,
+  parseGeometry,
+  severityPyramid,
+  uniformLayers,
+} from '../public/assets/review-core.js';
+
+function fixtureGeometry() {
+  const inflated = gunzipSync(readFixture(new URL('./fixtures/geometry-sample.slmg.gz', import.meta.url)));
+  return parseGeometry(inflated.buffer.slice(inflated.byteOffset, inflated.byteOffset + inflated.byteLength));
+}
+
+describe('3D preview geometry', () => {
+  it('reads the encoder fixture into typed views with its layer heights', () => {
+    const geometry = fixtureGeometry();
+    assert.equal(geometry.header.format, 'slm-geometry/1');
+    assert.deepEqual(geometry.parts.map(part => part.name), ['tapered-tube.3mf', 'coupons.3mf']);
+    assert.equal(geometry.parts[0].positions.length, geometry.header.parts[0].vertex_count * 3);
+    assert.equal(geometry.parts[1].triangles, 48);
+    assert.equal(geometry.z.length, 2400);
+    assert.equal(geometry.thickness, 0.04);
+    // Decoded positions land inside the stated bounds.
+    const [part] = geometry.parts;
+    const top = Math.max(...Array.from({ length: part.positions.length / 3 }, (_, i) => part.origin[2] + part.positions[i * 3 + 2] * part.step[2]));
+    assert.ok(Math.abs(top - geometry.header.bounds.max[2]) < 0.01);
+    assert.ok(uniformLayers(geometry));
+  });
+
+  it('refuses data that is not slm-geometry or points outside itself', () => {
+    assert.throws(() => parseGeometry(new ArrayBuffer(8)), /not slm-geometry/);
+    const inflated = gunzipSync(readFixture(new URL('./fixtures/geometry-sample.slmg.gz', import.meta.url)));
+    const short = inflated.buffer.slice(inflated.byteOffset, inflated.byteOffset + inflated.byteLength - 64);
+    assert.throws(() => parseGeometry(short), /outside the file/);
+  });
+
+  it('cuts at the top of the selected layer, from the job’s own heights', () => {
+    const geometry = { z: Float32Array.from([0, 0.04, NaN, 0.12]), thickness: 0.04 };
+    assert.ok(Math.abs(layerCutHeight(geometry, 1) - 0.04) < 1e-6);
+    assert.ok(Math.abs(layerCutHeight(geometry, 4) - 0.16) < 1e-6);
+    // A layer the job states no height for falls back to index x thickness.
+    assert.ok(Math.abs(layerCutHeight(geometry, 3) - 0.12) < 1e-6);
+    assert.equal(layerCutHeight(geometry, 0), null);
+    assert.equal(layerCutHeight({ z: new Float32Array(), thickness: null }, 3), null);
+  });
+
+  it('notices a job whose layers are not evenly spaced', () => {
+    assert.equal(uniformLayers({ z: Float32Array.from([0, 0.04, 0.08]), thickness: 0.04 }), true);
+    assert.equal(uniformLayers({ z: Float32Array.from([0, 0.04, 0.12]), thickness: 0.04 }), false);
+    assert.equal(uniformLayers({ z: Float32Array.from([0, NaN, 0.08]), thickness: 0.04 }), true);
+  });
+
+  it('ranks a layer by its verdict and never paints a gap as normal', () => {
+    const layer = (status, severity) => ({ analysis: { status, severity } });
+    assert.equal(MODEL_RANKS[modelRank(layer('completed', 'none'))], 'normal');
+    assert.equal(MODEL_RANKS[modelRank(layer('completed', 'warning'))], 'warning');
+    assert.equal(MODEL_RANKS[modelRank(layer('completed', 'emergency'))], 'critical');
+    assert.equal(MODEL_RANKS[modelRank(layer('failed', 'none'))], 'no_verdict');
+    assert.equal(MODEL_RANKS[modelRank(layer('completed', 'novel'))], 'no_verdict');
+    assert.ok(MODEL_RANKS.indexOf('missing') > MODEL_RANKS.indexOf('normal'));
+  });
+
+  it('keeps one flagged layer visible at every pyramid level', () => {
+    const layers = Array.from({ length: 1000 }, (_, i) => ({
+      index: i + 1,
+      analysis: { status: 'completed', severity: i === 700 ? 'critical' : 'none' },
+    }));
+    // Layers 1001..1300 of the job were never published.
+    const pyramid = severityPyramid(layers, 1300, 256);
+    assert.equal(pyramid.base[700], 5);
+    assert.equal(pyramid.base[0], 0);
+    assert.equal(pyramid.base[1100], 1);
+    assert.equal(pyramid.levels, 12);
+    for (let k = 0; k < pyramid.levels; k += 1) {
+      const index = 700 >> k;
+      const value = pyramid.data[pyramid.levelRows[k] * pyramid.width + index];
+      assert.equal(value, 5, `level ${k}`);
+    }
+    // The whole-build texel holds the worst of everything.
+    assert.equal(pyramid.data[pyramid.levelRows.at(-1) * pyramid.width], 5);
+  });
+
+  it('takes the worst of repeated layers, and a published normal replaces "missing"', () => {
+    const pyramid = severityPyramid([
+      { index: 2, analysis: { status: 'completed', severity: 'none' } },
+      { index: 3, analysis: { status: 'completed', severity: 'warning' } },
+      { index: 3, analysis: { status: 'completed', severity: 'none' } },
+      { index: 99, analysis: { status: 'completed', severity: 'critical' } },
+    ], 4);
+    assert.deepEqual(Array.from(pyramid.base), [1, 0, 4, 1]);
+  });
+});

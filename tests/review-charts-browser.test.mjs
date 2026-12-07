@@ -144,6 +144,11 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       json(response, { session: sessionStatus, layers: suppliedLayers.map(({ media, run, monitor_software_version, ...rest }) => ({ ...rest, analysis: { status: rest.analysis.status, severity: rest.analysis.severity, deficit_area_frac: rest.analysis.deficit_area_frac, renewal_unrenewed_frac: rest.analysis.renewal_unrenewed_frac, dark_curve: rest.analysis.dark_curve, scan: rest.analysis.scan } })), truncated: false, latest_id: suppliedLayers.length, build: suppliedBuild });
       return;
     }
+    if (url.pathname === '/api/v1/geometry') {
+      // What the site answers before a monitor has published job geometry.
+      json(response, { geometry: null });
+      return;
+    }
     if (url.pathname === '/api/v1/chamber-layers') {
       chamberQueries.push(Object.fromEntries(url.searchParams));
       if (url.searchParams.get('since')) { json(response, { layers: [], cursor: url.searchParams.get('since') }); return; }
