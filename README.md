@@ -17,8 +17,8 @@ a viewer squeezed by that minimum shrinks its stage in proportion rather than
 letterbox. The side column holds the **3D preview** card, the notice under
 it, and the selected-layer card, whose left part is the always-visible **Live
 chamber** camera, flush with the card's edges and as tall as the card, with
-the layer's verdict on its right. The 3D card takes whatever height
-the other two leave, so the column ends level with the viewer. Where the side
+the layer's verdict on its right. The 3D stage fills its row with a square
+minimum and sits flush with the card under a compact heading. Where the side
 column is too narrow for the verdict and the camera side by side (under
 `--side-stack-below`, 576 px -- it depends on the screen's height as well as
 its width, so `review.js` measures it), the selected-layer card spans the page
@@ -206,9 +206,10 @@ The header also offers English/Ukrainian and light/dark display controls. Both
 preferences are stored only in that browser and are intentionally omitted from
 shared links. Changing language translates operator controls, state labels,
 dates, and generated summaries; processor-supplied reason text remains the
-verbatim evidence sent by the monitor. The selected layer keeps operational
-facts visible while processor, rules, profile, and monitor-build provenance is
-available under the collapsed **Technical details** section.
+verbatim evidence sent by the monitor. The selected layer shows its stats in a
+single three-column, two-row tile. Capture time, scan time, status, and
+processor, rules, profile, and monitor-build provenance are in **Technical
+details**.
 
 Below the printer log the build charts -- Defect area, Argon channels, Time
 per layer -- sit side by side in one row, every canvas the same height so the
@@ -736,14 +737,15 @@ the monitor reported for every layer below it. It is labelled experimental.
 Its description -- the job's plan, not the part as built; the camera's layer
 taken as the job's; how far it was simplified -- is not printed on the card:
 it is the heading's hover title and is read out with the stage. Over the
-stage, the colour key is a column in the top-left corner, the pan, zoom and
-reset buttons top right, and how to work the view bottom right (a touch screen
+stage, the colour key is a column in the top-left corner, the Supports, pan,
+zoom and reset buttons top right, and how to work the view bottom right (a touch screen
 gets its own wording).
 
 Where it comes from. While a session watches an FTP job folder, the monitor
 reads the loaded job's `Parts_Supports_3mf/` folder on the printer
-(read-only: one listing, then RETR of the part files; supports are skipped by
-name and never downloaded), simplifies the parts to at most 200,000 triangles,
+(read-only: one listing, then bounded downloads of part and companion support
+files), simplifies the parts to at most 200,000 triangles and the supports
+separately to at most 50,000,
 keeps the result under `data/job_geometry/` (the printer holds only the
 loaded job, so it cannot be fetched later) and writes one entry to the review
 outbox. The sync agent links it to the session, uploading the file only when
@@ -766,6 +768,10 @@ What it shows:
 - **The cut face** is the selected layer's cross-section, filled in that
   layer's own colour (the selection colour for a normal layer).
 - **Above the cut** is a faint ghost: what is still to be printed.
+- **Supports** start hidden for each session. The toggle appears when the
+  publication contains support geometry. Visible supports use a separate
+  colour below the cut and a faint ghost above it. Older parts-only
+  publications retain their parts preview.
 - Drag to turn, Ctrl + wheel or the buttons to zoom, double-click to reset. A
   plain wheel scrolls the page. With the canvas focused, the arrow keys turn
   the view instead of stepping layers.

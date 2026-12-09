@@ -10,14 +10,26 @@ import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
 import { chromium } from '../../frontend/node_modules/playwright/index.mjs';
 
 const browserPath = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const publicRoot = resolve(import.meta.dirname, '../public');
 const monitor = 'efa4fcd0-3c9c-4a17-a892-a85875b6fd61';
-const geometryFile = readFileSync(join(import.meta.dirname, 'fixtures/geometry-sample.slmg.gz'));
-const geometrySha = createHash('sha256').update(geometryFile).digest('hex');
+const partsOnly = readFileSync(join(import.meta.dirname, 'fixtures/geometry-sample.slmg.gz'));
+const raw = gunzipSync(partsOnly);
+const bodyStart = 12 + raw.readUInt32LE(8);
+const header = JSON.parse(raw.subarray(12, bodyStart));
+const sample = header.parts[0];
+const origin = sample.quantization.origin.map((value, axis) => axis === 0 ? value - 55 : value);
+header.parts.push({ ...sample, kind: 'support', name: 'fixture-support', quantization: { ...sample.quantization, origin } });
+const headerBytes = Buffer.from(JSON.stringify(header));
+const padded = Buffer.alloc(Math.ceil(headerBytes.length / 4) * 4, 32);
+headerBytes.copy(padded);
+const prefix = Buffer.from(raw.subarray(0, 12));
+prefix.writeUInt32LE(padded.length, 8);
+const withSupports = gzipSync(Buffer.concat([prefix, padded, raw.subarray(bodyStart)]));
 
 // A development fixture, not printer data: layers 1755-2354 of a 2400-layer
 // job, a run of warnings at 2056-2084 and one layer the monitor could not
@@ -184,6 +196,8 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
   const rendered = spawnSync('php', [join(import.meta.dirname, 'chamber-panel.test.php'), '--render'], { encoding: 'utf8' });
   assert.equal(rendered.status, 0, rendered.stderr);
   let published = true;
+  let geometryFile = withSupports;
+  let geometrySha = createHash('sha256').update(geometryFile).digest('hex');
   const geometryRequests = [];
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -264,12 +278,12 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     // The description is not on the card: it is read out with the stage and
     // is the heading's hover title. How to work the view is a corner of it.
     const caption = await page.locator('#model-caption').textContent();
-    assert.match(caption, /^Job fixture-job: parts only, supports hidden\. This is the job’s plan, not the part as built/);
+    assert.match(caption, /^Job fixture-job: experimental preview of planned parts and available supports/);
     assert.match(caption, / 432 triangles\./);
     assert.doesNotMatch(caption, /approximate/, 'the fixture’s layers are evenly spaced');
     assert.doesNotMatch(caption, /Drag to turn/, 'the hint is not part of the description');
     assert.equal(await page.locator('#model-caption').evaluate(node => node.getBoundingClientRect().width <= 1), true, 'the description is not shown');
-    assert.equal(await page.locator('#model-card .chart-heading').getAttribute('title'), caption);
+    assert.equal(await page.locator('#model-heading').getAttribute('title'), caption);
     assert.equal(await page.locator('#model-stage').getAttribute('aria-describedby'), 'model-caption');
     const stageBox = await page.locator('#model-stage').boundingBox();
     const hintBox = await page.locator('#model-hint').boundingBox();
@@ -284,13 +298,24 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     ]);
     assert.equal(await page.locator('#model-controls').isVisible(), true);
     assert.deepEqual(await page.locator('#model-controls button').evaluateAll(nodes => nodes.map(node => node.id)),
-      ['model-pan', 'model-zoom-in', 'model-zoom-out', 'model-reset']);
+      ['model-supports', 'model-pan', 'model-zoom-in', 'model-zoom-out', 'model-reset']);
+    const toggle = page.getByRole('button', { name: 'Supports', exact: true });
+    const hiddenSupports = await canvasImage(page);
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+    await until(() => canvasImage(page), image => image !== hiddenSupports, 'support geometry is drawn');
+    assert.equal(await page.locator('#model-legend span').last().textContent(), 'Supports');
+    await toggle.click();
+    await until(() => canvasImage(page), image => image === hiddenSupports, 'support geometry is hidden again');
     assert.equal(await page.locator('#model-pan').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#model-pan').getAttribute('aria-label'), 'Pan: a drag moves the view');
     // Top left of the page, where the camera was: level with the viewer
     // beside it, and as tall as the viewer leaves it over the notice and the
     // selected layer's card.
     const card = await page.locator('#model-card').boundingBox();
+    assert.ok(stageBox.height >= stageBox.width - 1, 'the desktop stage is at least square');
+    assert.ok(Math.abs(stageBox.x - card.x - 1) < 1 && Math.abs(stageBox.width - card.width + 2) < 1, 'the stage is flush with the card');
     const viewer = await page.locator('.viewer-card').boundingBox();
     const notice = await page.locator('#notice').boundingBox();
     assert.ok(card.x < viewer.x && Math.abs(card.y - viewer.y) < 2 && card.width > 450, '3D card leads the side column beside the viewer');
@@ -362,7 +387,7 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     await page.locator('.model-canvas').hover();
     const zoomed = await canvasImage(page);
     const scrolled = await page.evaluate(() => window.scrollY);
-    assert.ok(scrolled > 100, `the page has room to scroll back: ${scrolled}`);
+    assert.ok(scrolled > 0, `the page has room to scroll back: ${scrolled}`);
     await page.mouse.wheel(0, -300);
     await page.waitForFunction(start => window.scrollY < start, scrolled);
     await page.evaluate(() => new Promise(resolveFrames => requestAnimationFrame(() => requestAnimationFrame(resolveFrames))));
@@ -490,8 +515,20 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     await phone.route('https://live.example.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '' }));
     await phone.goto(`http://127.0.0.1:${server.address().port}/`);
     await phone.locator('#model-stage[data-state="ready"]').waitFor();
+    const phoneStage = await phone.locator('#model-stage').boundingBox();
+    assert.ok(phoneStage.height >= phoneStage.width - 1, 'the phone stage is at least square');
     assert.equal(await phone.locator('#model-hint').textContent(), 'Swipe sideways to turn; pinch to zoom; the pan button moves the view with a finger.');
     await phone.close();
+
+    geometryFile = partsOnly;
+    geometrySha = createHash('sha256').update(geometryFile).digest('hex');
+    const legacy = await browser.newPage();
+    await legacy.route('https://live.example.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '' }));
+    await legacy.goto(`http://127.0.0.1:${server.address().port}/`);
+    await legacy.locator('#model-stage[data-state="ready"]').waitFor();
+    assert.equal(await legacy.getByRole('button', { name: 'Supports', exact: true }).count(), 0);
+    assert.match(await legacy.locator('#model-caption').textContent(), /Support geometry is unavailable/);
+    await legacy.close();
 
     // Before the monitor has published geometry the card says so, and does not
     // pretend to have drawn anything.

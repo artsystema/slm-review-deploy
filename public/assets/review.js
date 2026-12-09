@@ -72,9 +72,9 @@ import {
 // imports of its own, so it carries a token only here. Then 3D pan, idle orbit
 // and centring, and the pan and touch-hint keys: review-3d.js and
 // review-i18n.js moved to -4; review-core.js did not change.
-} from './review-core.js?v=20261207-3';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261207-4';
-import { createModelView } from './review-3d.js?v=20261207-4';
+} from './review-core.js?v=20261209';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261209';
+import { createModelView } from './review-3d.js?v=20261209';
 import { createDecisionPanel } from './decision-panel.js?v=20261206';
 
 const LANGUAGE_KEY = 'slm-review-language';
@@ -1941,7 +1941,6 @@ function renderSidebar() {
   const waiting = Boolean(chosen) && !detailLoaded(chosen);
   const facts = el('layer-facts');
   const stats = el('layer-stats');
-  const summary = el('layer-summary');
   const title = el('layer-title');
   const severityBadge = el('layer-severity');
   const reason = el('analysis-reason');
@@ -1950,7 +1949,6 @@ function renderSidebar() {
   if (!layer) {
     facts.innerHTML = '';
     stats.innerHTML = '';
-    summary.innerHTML = '';
     title.textContent = t('selected.none');
     severityBadge.textContent = t('unknown');
     severityBadge.className = 'severity-badge severity-unknown';
@@ -1967,8 +1965,6 @@ function renderSidebar() {
   reason.textContent = waiting
     ? t('selected.reason_loading')
     : layer.analysis.reason || t('selected.reason_missing');
-  // The measurements get tiles of their own, like the monitor's defect stats;
-  // when and how the layer was processed stay as rows beneath them.
   const renewal = waiting ? { value: t('loading'), note: null, missing: false } : renewalFact(layer);
   const deficit = layer.analysis.deficit_area_frac;
   const metrics = layer.analysis.metrics || {};
@@ -2034,10 +2030,6 @@ function renderSidebar() {
       tone: frontState === 2 || frontState === 3 ? 'warning' : '',
     });
   }
-  // Rows of three; four tiles make two rows of two rather than three and one.
-  stats.style.setProperty('--stat-columns', String(statValues.length === 4 ? 2 : Math.min(3, statValues.length)));
-  // A third of the card cuts a long value or note short, so the whole tile
-  // is in its hover title.
   stats.innerHTML = statValues.map(({ label, value, note, missing, tone }) => {
     const shown = value ?? t('unknown');
     const whole = escaped([`${label}: ${shown}`, note].filter(Boolean).join(' · ')).replace(/"/g, '&quot;');
@@ -2047,12 +2039,10 @@ function renderSidebar() {
   // How long the printer spent exposing this layer, straight after when it was
   // captured. The metrics come with the detail, so it waits for that.
   const scan = layerScanTime(metrics);
-  const summaryValues = [
+  const technicalValues = [
     [t('fact.captured'), new Date(layer.captured_at).toLocaleString(localeFor(language))],
     [t('fact.scan_time'), pending(t(scan.key, scan)), waiting ? '' : t('scan.title')],
     [t('fact.status'), valueLabel(layer.analysis.status)],
-  ];
-  const technicalValues = [
     [t('fact.processor'), pending(layer.run ? `${layer.run.processor} ${layer.run.processor_version}` : t('unknown'))],
     [t('fact.rules'), pending(layer.run?.rules_version || t('unknown'))],
     [t('fact.profile'), pending(layer.run?.profile_name || t('unknown'))],
@@ -2062,13 +2052,9 @@ function renderSidebar() {
     // the machine that sent the bundle.
     [t('fact.monitor'), pending(layer.monitor_software_version || t('unknown'))],
   ];
-  const rows = values => values.map(([key, value, hint]) => (
+  facts.innerHTML = technicalValues.map(([key, value, hint]) => (
     `<dt>${escaped(key)}</dt><dd${hint ? ` title="${escaped(hint).replace(/"/g, '&quot;')}"` : ''}>${escaped(value ?? t('unknown'))}</dd>`
   )).join('');
-  // One wrapped line of pairs, each pair kept together, rather than a ruled
-  // row apiece.
-  summary.innerHTML = summaryValues.map(value => `<div>${rows([value])}</div>`).join('');
-  facts.innerHTML = rows(technicalValues);
 }
 
 /**
@@ -4149,9 +4135,10 @@ const modelEmpty = el('model-empty');
 const modelCaption = el('model-caption');
 const modelLegend = el('model-legend');
 const modelHint = el('model-hint');
-const modelHeading = el('model-card').querySelector('.chart-heading');
+const modelHeading = el('model-heading');
 const modelControls = el('model-controls');
 const modelPan = el('model-pan');
+const modelSupports = el('model-supports');
 // A finger has no right button, Shift or wheel: its hint names what it has.
 const coarsePointer = window.matchMedia?.('(hover: none) and (pointer: coarse)');
 const model = {
@@ -4159,6 +4146,7 @@ const model = {
   key: null,
   info: null,
   geometry: null,
+  showSupports: false,
   uniform: true,
   error: '',
   checkedAt: 0,
@@ -4191,6 +4179,8 @@ async function loadGeometry() {
     model.key = key;
     model.info = null;
     model.geometry = null;
+    model.showSupports = false;
+    model.view?.setShowSupports(false);
     model.status = 'absent';
     renderModel();
   }
@@ -4256,6 +4246,7 @@ function modelColors() {
     palette: ['--model-normal', '--model-missing', '--model-no-verdict', '--model-info', '--model-warning', '--model-critical'].map(rgbOf),
     ring: rgbOf('--model-ring'),
     ghost: rgbOf('--model-ghost'),
+    support: rgbOf('--model-support'),
     plate: rgbOf('--model-plate'),
     background: rgbOf('--model-bg'),
   };
@@ -4289,8 +4280,11 @@ function renderModelLabel() {
 
 function renderModel() {
   const ready = model.status === 'ready';
+  const hasSupports = ready && model.geometry.parts.some(part => part.isSupport);
   modelStage.dataset.state = model.status;
   modelControls.hidden = !ready;
+  modelSupports.hidden = !hasSupports;
+  modelSupports.setAttribute('aria-pressed', String(hasSupports && model.showSupports));
   modelLegend.hidden = !ready;
   modelCaption.hidden = !ready;
   modelHint.hidden = !ready;
@@ -4307,14 +4301,14 @@ function renderModel() {
   renderModelLabel();
   if (!ready) return;
   const header = model.geometry.header;
-  const triangles = model.geometry.parts.reduce((sum, part) => sum + part.triangles, 0)
+  const triangles = model.geometry.parts.reduce((sum, part) => sum + (part.isSupport ? 0 : part.triangles), 0)
     .toLocaleString(localeFor(language));
   const cell = header.simplification?.cell_mm;
   // What the picture is and is not -- the job's plan, not the part as built --
   // stays with it, but out of the way: read out with the stage, and the
   // heading's hover title. The controls are a corner of the stage itself.
   modelCaption.textContent = [
-    t('model.caption', { job: header.job_name || model.info?.job_name || '?' }),
+    t(hasSupports ? 'model.caption' : 'model.caption_parts', { job: header.job_name || model.info?.job_name || '?' }),
     cell ? t('model.simplified', { cell: cell.toLocaleString(localeFor(language)), triangles }) : t('model.exact', { triangles }),
     model.uniform ? '' : t('model.nonuniform'),
   ].filter(Boolean).join(' ');
@@ -4324,6 +4318,7 @@ function renderModel() {
     ...MODEL_RANKS.map(rank => [`model.legend.${rank}`, `--model-${rank.replace('_', '-')}`, '']),
     ['model.legend.current', '--model-ring', ''],
     ['model.legend.ghost', '--model-ghost', 'is-ghost'],
+    ...(hasSupports && model.showSupports ? [['model.supports', '--model-support', '']] : []),
   ];
   modelLegend.replaceChildren(...entries.map(([key, color, extra]) => {
     const item = document.createElement('span');
@@ -4338,6 +4333,11 @@ function renderModel() {
 el('model-zoom-in').addEventListener('click', () => model.view?.zoomBy(1.25));
 el('model-zoom-out').addEventListener('click', () => model.view?.zoomBy(1 / 1.25));
 el('model-reset').addEventListener('click', () => model.view?.resetView());
+modelSupports.addEventListener('click', () => {
+  model.showSupports = !model.showSupports;
+  model.view.setShowSupports(model.showSupports);
+  renderModel();
+});
 // Pan mode makes a plain drag (and one finger) move the view; it stays on
 // until pressed again, and a reset recentres without leaving it.
 modelPan.addEventListener('click', () => {

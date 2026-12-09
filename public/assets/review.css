@@ -41,6 +41,7 @@
   --model-critical: var(--crit);
   --model-ring: var(--cyan);
   --model-ghost: #8fa0b8;
+  --model-support: #c5ad8a;
   --viewer: #101319;
   --topbar: rgb(29 33 41 / 94%);
   --stage: #0b0e13;
@@ -96,6 +97,7 @@
   --model-no-verdict: #7a5bb5;
   --model-ring: #128a92;
   --model-ghost: #5d6c82;
+  --model-support: #80654b;
   --viewer: #e3e8ef;
   --topbar: rgb(255 255 255 / 94%);
   --stage: #171b21;
@@ -350,12 +352,12 @@ h2 { font-size: 13px; line-height: 1.2; font-weight: 650; }
    containment: the lightbox is this same element fixed to the viewport, so
    the playing iframe is never re-parented (which would reload it). */
 .chamber-live { display: flex; flex-direction: column; min-height: 0; background: var(--viewer); box-shadow: 1px 0 0 var(--border), 0 1px 0 var(--border); overflow: hidden; }
-.chamber-live-heading { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 6px 4px 9px; }
-.chamber-live-title { display: flex; flex: 1 1 auto; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.chamber-live-heading, .model-heading { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 6px 4px 9px; }
+.chamber-live-title, .model-title { display: flex; flex: 1 1 auto; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
 .chamber-meta { min-width: 0; overflow: hidden; color: var(--text-dim); font-family: Consolas, "Courier New", monospace; font-size: 10px; font-variant-numeric: tabular-nums; font-weight: 400; letter-spacing: 0; text-overflow: ellipsis; }
 .chamber-meta:empty { display: none; }
 .chamber-meta::before { content: "\00B7  "; }
-.chamber-live-heading h2 { flex: 0 0 auto; color: var(--text-dim); font-size: 9px; font-weight: 750; line-height: 1.2; letter-spacing: .12em; text-transform: uppercase; }
+.chamber-live-heading h2, .model-heading h2 { flex: 0 0 auto; color: var(--text-dim); font-size: 9px; font-weight: 750; line-height: 1.2; letter-spacing: .12em; text-transform: uppercase; }
 
 /* Same pill as the follow toggle, so "live" reads the same everywhere. */
 .chamber-badge { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; min-height: 20px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); color: var(--text-dim); font-size: 9px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; white-space: nowrap; }
@@ -434,9 +436,8 @@ body.chamber-lightbox-active { overflow: hidden; }
 
 /* The viewer's column is exactly as wide as its stage at full height, so the
    frame fills the stage with no dark bands either side; the column on the
-   left takes the rest. There the 3D preview takes whatever height the notice
-   and the selected layer's card leave beside the viewer, so the two columns
-   end level. --stage-aspect is set on this grid from the session's own media
+   left takes the rest. The 3D preview fills its row with a square minimum.
+   --stage-aspect is set on this grid from the session's own media
    (see applyStageAspect), and the stage below reads the same value. A screen
    too narrow for both at full height keeps the left column's minimum and
    narrows the viewer instead, whose stage then shrinks in proportion -- it
@@ -1065,23 +1066,29 @@ body.chamber-lightbox-active { overflow: hidden; }
   line-height: 1.4;
 }
 
-/* The selected layer's measurements, as the monitor's defect-stat tiles: a
-   small label over the value, each in its own bordered cell. Rows of three
-   (two when there are four), sized by renderSidebar, so a label still reads
-   at half a column's width. */
+/* One tile with shared dividers between the three columns and two rows. */
 .layer-stats {
   display: grid;
-  grid-template-columns: repeat(var(--stat-columns, 3), minmax(0, 1fr));
-  gap: 3px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--border);
 }
+.layer-stats:empty { display: none; }
+.layer-stats:has(.layer-stat:nth-child(4):last-child)::after,
+.layer-stats:has(.layer-stat:nth-child(5):last-child)::after {
+  background: var(--panel-2);
+  content: "";
+}
+.layer-stats:has(.layer-stat:nth-child(4):last-child)::after { grid-column: span 2; }
 .layer-stat {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 2px;
   padding: 5px 4px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
   background: var(--panel-2);
   color: var(--text-dim);
   font-size: 9px;
@@ -1101,9 +1108,9 @@ body.chamber-lightbox-active { overflow: hidden; }
 .layer-stat small:empty::before { content: "\00a0"; }
 .layer-stat > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layer-stat.is-missing b { color: var(--warn); font-size: 12px; font-weight: 500; }
-.layer-stat.is-warning { border-color: rgb(224 166 58 / 55%); background: rgb(224 166 58 / 12%); }
+.layer-stat.is-warning { background: color-mix(in srgb, var(--warn) 12%, var(--panel-2)); }
 .layer-stat.is-warning b { color: var(--warn); }
-.layer-stat.is-critical { border-color: rgb(224 82 58 / 60%); background: rgb(224 82 58 / 14%); }
+.layer-stat.is-critical { background: color-mix(in srgb, var(--crit) 14%, var(--panel-2)); }
 .layer-stat.is-critical b { color: var(--crit); }
 
 dl {
@@ -1218,11 +1225,6 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 
 /* When, how long and how it ended: one wrapped line of label-value pairs
    rather than three ruled rows. Each pair stays together when it wraps. */
-.layer-summary { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 0 1px; border-top: 0; font-size: 11px; }
-.layer-summary > div { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
-.layer-summary dt,
-.layer-summary dd { min-height: 0; padding: 0; border-bottom: 0; }
-.layer-summary dd { max-width: none; text-align: left; }
 
 .chart-legend .channel-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--channel-color, var(--accent)); }
 
@@ -1239,20 +1241,19 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 
 /* Top left of the page: as tall as the viewer leaves it beside the notice
    and the selected layer, never shorter than its stage's minimum. */
-.model-card { display: flex; min-height: 0; flex-direction: column; }
+.model-card { display: flex; flex-direction: column; background: var(--viewer); }
 .model-stage {
   position: relative;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
+  width: 100%;
+  aspect-ratio: 1;
   display: grid;
   place-items: center;
-  min-height: 300px;
-  margin-top: 8px;
   overflow: hidden;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
+  border-top: 1px solid var(--border);
   background: var(--panel-3);
 }
-.model-stage[data-state="ready"] { border-style: solid; background: var(--model-bg); }
+.model-stage[data-state="ready"] { background: var(--model-bg); }
 /* Fills the stage; a finger's vertical travel still scrolls the page. */
 .model-stage .model-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; outline: none; touch-action: pan-y; }
 .model-stage .model-canvas:active { cursor: grabbing; }
@@ -1267,6 +1268,7 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 .model-controls button:hover { border-color: var(--border-strong); }
 .model-controls button svg { display: block; width: 16px; height: 16px; margin: auto; }
 .model-controls button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, var(--panel-2)); color: var(--accent); }
+.model-controls #model-supports { width: auto; padding: 0 6px; font-size: 10px; font-weight: 700; }
 /* Over the stage, like the viewer's own controls: the colour key a column in
    the top-left corner, the controls top right, how to work them bottom right.
    None of them takes the pointer from the model. */
@@ -1276,6 +1278,7 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 .model-legend i.is-ghost { opacity: .45; }
 .model-hint { position: absolute; z-index: 1; right: 8px; bottom: 8px; max-width: calc(100% - 16px); margin: 0; padding: 3px 8px; border-radius: 6px; background: var(--overlay-control); color: var(--text-dim); font-size: 10px; line-height: 1.35; text-align: right; pointer-events: none; }
 .model-controls[hidden],
+.model-controls button[hidden],
 .model-legend[hidden],
 .model-hint[hidden] { display: none; }
 .model-empty { max-width: 44ch; margin: 0; padding: 16px; color: var(--text-dim); font-size: 12px; line-height: 1.5; text-align: center; }
@@ -1528,7 +1531,6 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
   /* Half a narrow screen is too little for a chart: one column, in source order. */
   .metrics-grid,
   .metrics-grid[data-layout] { grid-template-columns: minmax(0, 1fr); }
-  .model-stage { min-height: 260px; }
 }
 
 @media (max-width: 760px) {

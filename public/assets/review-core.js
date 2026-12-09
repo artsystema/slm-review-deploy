@@ -1058,6 +1058,7 @@ export function parseGeometry(buffer) {
     for (const index of indices) if (index >= vertices) throw new Error(`slm-geometry part ${part.name} has an out-of-range index`);
     return {
       name: String(part.name),
+      isSupport: part.kind === 'support',
       positions: new Uint16Array(buffer, body + part.positions_offset, vertices * 3),
       indices,
       origin: part.quantization.origin.map(Number),

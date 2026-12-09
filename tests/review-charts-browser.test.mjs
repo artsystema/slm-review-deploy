@@ -195,7 +195,9 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       // and in one evaluation: the sidebar re-renders when the detail
       // arrives, and a measurement split across that would read the replaced
       // tiles as detached, zero-sized boxes.
-      await page.locator('#layer-summary dd', { hasText: '≈ 8m 46s' }).waitFor();
+      assert.equal(await page.locator('#metadata-details').evaluate(node => node.open), false);
+      await page.locator('#metadata-details summary').click();
+      await page.locator('#layer-facts dd', { hasText: '≈ 8m 46s' }).waitFor();
       const statBoxes = await page.evaluate(() => [...document.querySelectorAll('#layer-stats .layer-stat')].map(node => node.getBoundingClientRect().toJSON()));
       // Rows of three, beside the camera on a desktop: five tiles make two rows.
       assert.ok(statBoxes.slice(0, 3).every(box => Math.abs(box.y - statBoxes[0].y) < 1), 'three tiles to a row');
@@ -208,15 +210,10 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       await page.locator('#delete-session-open').click();
       assert.match(await page.locator('#delete-session-description').textContent(), /Fixture build/);
       await page.locator('#delete-session-cancel').click();
-      assert.deepEqual(await page.locator('#layer-summary dt').allTextContents(), ['Captured', 'Scan time', 'Status']);
-      // One wrapped line of pairs, not a ruled row apiece.
-      const pairs = await page.locator('#layer-summary > div').evaluateAll(nodes => nodes.map(node => {
-        const [term, value] = [...node.children].map(child => child.getBoundingClientRect());
-        return Math.abs(term.top - value.top) < 3 && value.left > term.left;
-      }));
-      assert.deepEqual(pairs, [true, true, true], 'each label sits beside its value');
-      assert.equal(await page.locator('#layer-summary dd').first().evaluate(node => getComputedStyle(node).borderBottomWidth), '0px', 'no ruled rows');
-      const scanTime = page.locator('#layer-summary dd').nth(1);
+      assert.deepEqual((await page.locator('#layer-facts dt').allTextContents()).slice(0, 3), ['Captured', 'Scan time', 'Status']);
+      assert.equal(await page.locator('#layer-summary').count(), 0);
+      assert.equal(await page.locator('#layer-stats').evaluate(node => getComputedStyle(node).borderRadius), '7px');
+      const scanTime = page.locator('#layer-facts dd').nth(1);
       assert.equal(await scanTime.textContent(), '≈ 8m 46s (plan 8m 32s)');
       assert.match(await scanTime.getAttribute('title'), /after-recoat photo/);
       const reasonBorders = await page.locator('#analysis-reason').evaluate(node => {
@@ -522,7 +519,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     assert.equal(await followPage.locator('#build-rail-bubble').isHidden(), true);
     // A layer arriving while following is selected, and the page stays where
     // the reviewer scrolled it: a new layer never moves the page.
-    await followPage.evaluate(() => window.scrollTo(0, 900));
+    await followPage.evaluate(() => window.scrollTo(0, 600));
     const followingAt = await followPage.evaluate(() => window.scrollY);
     assert.ok(followingAt > 0);
     const arrived = (id, index) => viewed({ ...layers.at(-1), id, index, captured_at: new Date(Date.UTC(2026, 9, 16, 8) + (index - 1755) * 60e3).toISOString() });
@@ -534,7 +531,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     // Parked on an older layer, likewise.
     await followPage.locator('#step-back').click();
     await followPage.locator('#layer-title', { hasText: 'Layer 2354' }).waitFor();
-    await followPage.evaluate(() => window.scrollTo(0, 900));
+    await followPage.evaluate(() => window.scrollTo(0, 600));
     const parkedOlderAt = await followPage.evaluate(() => window.scrollY);
     polledLayers = [...polledLayers, arrived(602, 2356)];
     await followPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));

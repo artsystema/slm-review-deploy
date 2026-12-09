@@ -48,6 +48,7 @@ uniform vec3 ringColor;
 uniform vec3 capColor;
 uniform vec3 ghostColor;
 uniform vec3 plateColor;
+uniform vec3 supportColor;
 void main() {
   vec3 n = normalize(cross(dFdx(world), dFdy(world)));
   float shade = 0.38 + 0.62 * abs(dot(n, normalize(vec3(0.35, -0.45, 0.82))));
@@ -68,6 +69,9 @@ void main() {
     color = vec4(ghostColor * shade, 0.13);
   } else if (pass == 3) {
     color = vec4(capColor, 1.0);
+  } else if (pass == 5) {
+    if (world.z > cutZ) discard;
+    color = vec4(supportColor * shade, 1.0);
   } else {
     color = vec4(plateColor, 1.0);
   }
@@ -155,6 +159,7 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
   let program = null;
   let uniforms = {};
   let meshes = [];
+  let showSupports = false;
   let plate = null;
   let cap = null;
   let rankTexture = null;
@@ -194,7 +199,7 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
     }
     uniforms = {};
     for (const name of ['origin', 'step', 'mvp', 'pass', 'cutZ', 'thick', 'z0', 'levels', 'texWidth',
-      'layerCount', 'levelRows', 'ranks', 'palette', 'ringColor', 'capColor', 'ghostColor', 'plateColor']) {
+      'layerCount', 'levelRows', 'ranks', 'palette', 'ringColor', 'capColor', 'ghostColor', 'plateColor', 'supportColor']) {
       uniforms[name] = gl.getUniformLocation(program, name);
     }
     return true;
@@ -205,7 +210,10 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
     for (const mesh of meshes) release(mesh);
     if (plate) release(plate);
     if (cap) release(cap);
-    meshes = geometry.parts.map(part => buffers(part.positions, part.indices, part.origin, part.step));
+    meshes = geometry.parts.map(part => ({
+      ...buffers(part.positions, part.indices, part.origin, part.step),
+      isSupport: part.isSupport,
+    }));
     const [plateX, plateY] = geometry.header.plate_mm || [geometry.header.bounds.max[0], geometry.header.bounds.max[1]];
     plate = buffers(new Uint16Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]), new Uint32Array([0, 1, 2, 0, 2, 3]),
       [0, 0, -0.05], [plateX, plateY, 1]);
@@ -307,6 +315,7 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
     gl.uniform3fv(uniforms.capColor, capRank > 0 ? colors.palette[capRank] : colors.ring);
     gl.uniform3fv(uniforms.ghostColor, colors.ghost);
     gl.uniform3fv(uniforms.plateColor, colors.plate);
+    gl.uniform3fv(uniforms.supportColor, colors.support);
 
     gl.clearColor(...colors.background, 1);
     gl.clearStencil(0);
@@ -317,7 +326,10 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
     gl.disable(gl.CULL_FACE);
 
     drawMesh(plate, 4);
-    for (const mesh of meshes) drawMesh(mesh, 0);
+    for (const mesh of meshes) {
+      if (!mesh.isSupport) drawMesh(mesh, 0);
+      else if (showSupports) drawMesh(mesh, 5);
+    }
 
     // Stencil: back faces minus front faces of the part below the cut.
     gl.colorMask(false, false, false, false);
@@ -327,7 +339,7 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
     gl.stencilFunc(gl.ALWAYS, 0, 0xff);
     gl.stencilOpSeparate(gl.BACK, gl.KEEP, gl.KEEP, gl.INCR_WRAP);
     gl.stencilOpSeparate(gl.FRONT, gl.KEEP, gl.KEEP, gl.DECR_WRAP);
-    for (const mesh of meshes) drawMesh(mesh, 1);
+    for (const mesh of meshes) if (!mesh.isSupport) drawMesh(mesh, 1);
     gl.colorMask(true, true, true, true);
     gl.depthMask(true);
     gl.enable(gl.DEPTH_TEST);
@@ -340,7 +352,7 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
-    for (const mesh of meshes) drawMesh(mesh, 2);
+    for (const mesh of meshes) if (!mesh.isSupport || showSupports) drawMesh(mesh, 2);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     canvas.dataset.drawn = String(Number(canvas.dataset.drawn || 0) + 1);
@@ -578,10 +590,16 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
     canvas,
     setGeometry(next) {
       geometry = next;
-      centreZ = centreHeight(next.parts, next.header.bounds);
+      centreZ = centreHeight(next.parts.filter(part => !part.isSupport), next.header.bounds);
       upload();
       invalidate();
       scheduleOrbit();
+    },
+    setShowSupports(show) {
+      if (show === showSupports) return;
+      showSupports = show;
+      touched();
+      invalidate();
     },
     setRanks(next) {
       // Every poll re-derives the ranks; most polls change none of them, and

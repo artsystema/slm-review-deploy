@@ -485,7 +485,24 @@ final class Application
     </header>
     <main class="review-shell">
       <section class="selected-grid" aria-label="Live chamber and selected layer" data-i18n-aria="selected.aria">
-        <article id="model-card" class="panel chart-card model-card"><div class="chart-heading"><div><p class="eyebrow" data-i18n="model.eyebrow">JOB GEOMETRY · EXPERIMENTAL</p><h2 data-i18n="model.title">3D preview</h2></div><strong id="model-label">not available</strong></div><div id="model-stage" class="model-stage" data-state="absent" aria-describedby="model-caption"><p id="model-empty" class="model-empty">The parts from the printer’s job file will appear here, cut at the selected layer and shaded by each layer’s result. Their geometry is not published to this site yet.</p><div id="model-legend" class="model-legend" hidden></div><div id="model-controls" class="model-controls" hidden><button type="button" id="model-pan" aria-pressed="false" aria-label="Pan: a drag moves the view" title="Pan: a drag moves the view" data-i18n-aria="model.pan" data-i18n-title="model.pan"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 .8 5.4 3.4h1.9v3.9H3.4V5.4L.8 8l2.6 2.6V8.7h3.9v3.9H5.4L8 15.2l2.6-2.6H8.7V8.7h3.9v1.9L15.2 8l-2.6-2.6v1.9H8.7V3.4h1.9z"/></svg></button><button type="button" id="model-zoom-in" aria-label="Zoom in" data-i18n-aria="model.zoom_in">+</button><button type="button" id="model-zoom-out" aria-label="Zoom out" data-i18n-aria="model.zoom_out">−</button><button type="button" id="model-reset" aria-label="Reset view" data-i18n-aria="model.reset">⟲</button></div><p id="model-hint" class="model-hint" hidden></p></div><p id="model-caption" class="sr-only" hidden></p></article>
+        <article id="model-card" class="panel model-card">
+          <div id="model-heading" class="model-heading">
+            <div class="model-title"><h2 data-i18n="model.title">3D preview</h2><span id="model-label" class="chamber-meta">not available</span></div>
+          </div>
+          <div id="model-stage" class="model-stage" data-state="absent" aria-describedby="model-caption">
+            <p id="model-empty" class="model-empty">The parts from the printer’s job file will appear here, cut at the selected layer and shaded by each layer’s result. Their geometry is not published to this site yet.</p>
+            <div id="model-legend" class="model-legend" hidden></div>
+            <div id="model-controls" class="model-controls" hidden>
+              <button type="button" id="model-supports" aria-pressed="false" data-i18n="model.supports" hidden>Supports</button>
+              <button type="button" id="model-pan" aria-pressed="false" aria-label="Pan: a drag moves the view" title="Pan: a drag moves the view" data-i18n-aria="model.pan" data-i18n-title="model.pan"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 .8 5.4 3.4h1.9v3.9H3.4V5.4L.8 8l2.6 2.6V8.7h3.9v3.9H5.4L8 15.2l2.6-2.6H8.7V8.7h3.9v1.9L15.2 8l-2.6-2.6v1.9H8.7V3.4h1.9z"/></svg></button>
+              <button type="button" id="model-zoom-in" aria-label="Zoom in" data-i18n-aria="model.zoom_in">+</button>
+              <button type="button" id="model-zoom-out" aria-label="Zoom out" data-i18n-aria="model.zoom_out">−</button>
+              <button type="button" id="model-reset" aria-label="Reset view" data-i18n-aria="model.reset">⟲</button>
+            </div>
+            <p id="model-hint" class="model-hint" hidden></p>
+          </div>
+          <p id="model-caption" class="sr-only" hidden></p>
+        </article>
         <section id="notice" class="notice" aria-live="polite" data-i18n="notice.loading">Loading committed sessions...</section>
         <div id="chamber-lightbox-backdrop" class="chamber-lightbox-backdrop" hidden></div>
         <article class="panel viewer-card">
@@ -604,7 +621,6 @@ final class Application
             <div class="selected-heading"><div><p class="eyebrow selected-kicker"><span data-i18n="selected.eyebrow">SELECTED LAYER</span><span id="layer-position" class="layer-position"></span><span id="layer-view-note" class="layer-view-note"></span></p><h1 id="layer-title" data-i18n="selected.none">No layer</h1></div><span id="layer-severity" class="severity-badge severity-unknown" data-i18n="unknown">unknown</span></div>
             <p id="analysis-reason" class="analysis-reason" data-i18n="selected.prompt">Select a committed layer to inspect its result.</p>
             <div id="layer-stats" class="layer-stats"></div>
-            <dl id="layer-summary" class="layer-summary"></dl>
             <details id="metadata-details" class="metadata-details"><summary data-i18n="meta.summary">Technical details</summary><dl id="layer-facts"></dl></details>
             <details id="decision-details" class="metadata-details decision-details" hidden>
               <summary id="decision-summary" aria-disabled="true" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 6.5 13.3 10.7 17.5 12 13.3 13.3 12 17.5 10.7 13.3 6.5 12 10.7 10.7Z"/><circle cx="18" cy="6" r="1"/></svg><span data-i18n="review.title">CV assessment review</span><span id="decision-badge" class="decision-badge" data-i18n="review.unavailable">Unavailable</span></summary>
