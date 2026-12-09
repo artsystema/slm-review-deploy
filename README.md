@@ -17,8 +17,8 @@ a viewer squeezed by that minimum shrinks its stage in proportion rather than
 letterbox. The notice sits directly below the viewer. The side column holds the
 **3D preview** card and the selected-layer card, whose left part is the always-visible **Live
 chamber** camera, flush with the card's edges and as tall as the card, with
-the layer's verdict on its right. The 3D stage fills its row with a square
-minimum and sits flush with the card under a compact heading. Where the side
+the layer's verdict on its right. The 3D stage has a 4:3 aspect ratio and sits
+flush with the card under a compact heading. Where the side
 column is too narrow for the verdict and the camera side by side (under
 `--side-stack-below`, 576 px -- it depends on the screen's height as well as
 its width, so `review.js` measures it), the selected-layer card spans the page
@@ -26,6 +26,7 @@ under both columns instead. On phones (760 px and under) the cards stack:
 selected layer with the camera across its top (a phone is mostly a glance at
 the machine), viewer, notice, 3D preview. Stat tiles temporarily show only
 the label and value. Their detail text remains available on hover.
+The final label and value in Technical details have no bottom divider.
 When dark curve drove the verdict and the recorded recovery has no matching
 current curve, the tile labels the held episode and omits the unrelated length.
 The camera is a 4:3 picture with a one-line heading and no frame or margin of

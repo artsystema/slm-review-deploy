@@ -200,6 +200,9 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       // tiles as detached, zero-sized boxes.
       assert.equal(await page.locator('#metadata-details').evaluate(node => node.open), false);
       await page.locator('#metadata-details summary').click();
+      assert.equal(await page.locator('#layer-facts dt').last().evaluate(node => getComputedStyle(node).borderBottomWidth), '0px');
+      assert.equal(await page.locator('#layer-facts dd').last().evaluate(node => getComputedStyle(node).borderBottomWidth), '0px');
+      assert.equal(await page.locator('#layer-facts dt').first().evaluate(node => getComputedStyle(node).borderBottomWidth), '1px');
       await page.locator('#layer-facts dd', { hasText: '≈ 8m 46s' }).waitFor();
       const statBoxes = await page.evaluate(() => [...document.querySelectorAll('#layer-stats .layer-stat')].map(node => node.getBoundingClientRect().toJSON()));
       // Rows of three, beside the camera on a desktop: five tiles make two rows.

@@ -94,11 +94,10 @@ test('chamber and build rail layouts work across widths; chamber access follows 
           assert.ok(Math.abs(stageBox.width - stageBox.height * 4 / 3) < 2, `the viewer is as wide as its 4:3 stage at ${width} px: ${stageBox.width} x ${stageBox.height}`);
           assert.ok(modelBox.width > 600, 'the side column takes the rest of the width');
         } else {
-          // Narrower, the layer card spans both columns under them, and the
-          // 3D preview ends level with the notice.
+          // Narrower, the layer card spans both columns below the previews.
           assert.ok(detailsBox.y > viewerBox.y + viewerBox.height, 'layer card under the viewer');
           assert.ok(Math.abs(detailsBox.width - (viewerBox.x + viewerBox.width - modelBox.x)) < 2, 'layer card spans both columns');
-          assert.ok(Math.abs((noticeBox.y + noticeBox.height) - (modelBox.y + modelBox.height)) < 2, 'side column ends with the notice');
+          assert.ok(detailsBox.y >= modelBox.y + modelBox.height, 'layer card clears the 4:3 model card');
           assert.ok(stageBox.width <= stageBox.height * 4 / 3 + 2, 'a narrowed stage keeps its shape rather than letterbox');
         }
       } else {

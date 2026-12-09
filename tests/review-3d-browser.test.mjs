@@ -312,7 +312,7 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     assert.equal(await page.locator('#model-pan').getAttribute('aria-label'), 'Pan: a drag moves the view');
     // The top-left preview begins level with the frame viewer beside it.
     const card = await page.locator('#model-card').boundingBox();
-    assert.ok(stageBox.height >= stageBox.width - 1, 'the desktop stage is at least square');
+    assert.ok(Math.abs(stageBox.width / stageBox.height - 4 / 3) < 0.01, 'the desktop stage is 4:3');
     assert.ok(Math.abs(stageBox.x - card.x - 1) < 1 && Math.abs(stageBox.width - card.width + 2) < 1, 'the stage is flush with the card');
     const viewer = await page.locator('.viewer-card').boundingBox();
     assert.ok(card.x < viewer.x && Math.abs(card.y - viewer.y) < 2 && card.width > 450, '3D card leads the side column beside the viewer');
@@ -456,8 +456,10 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     });
     await touch('pointerdown', 41, midX - 50, midY);
     await touch('pointerdown', 42, midX + 50, midY);
-    await touch('pointermove', 41, midX - 20, midY + 16);
-    await touch('pointermove', 42, midX + 80, midY + 16);
+    for (let step = 1; step <= 6; step += 1) {
+      await touch('pointermove', 41, midX - 50 + 30 * step / 6, midY + 16 * step / 6);
+      await touch('pointermove', 42, midX + 50 + 30 * step / 6, midY + 16 * step / 6);
+    }
     await touch('pointerup', 41, midX - 20, midY + 16);
     await touch('pointerup', 42, midX + 80, midY + 16);
     const fingers = await until(() => inkCentre(page), centre => centre.x > reset.x + 15, 'two fingers pan');
@@ -513,7 +515,7 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     await phone.goto(`http://127.0.0.1:${server.address().port}/`);
     await phone.locator('#model-stage[data-state="ready"]').waitFor();
     const phoneStage = await phone.locator('#model-stage').boundingBox();
-    assert.ok(phoneStage.height >= phoneStage.width - 1, 'the phone stage is at least square');
+    assert.ok(Math.abs(phoneStage.width / phoneStage.height - 4 / 3) < 0.01, 'the phone stage is 4:3');
     assert.equal(await phone.locator('#model-hint').textContent(), 'Swipe sideways to turn; pinch to zoom; the pan button moves the view with a finger.');
     await phone.close();
 
