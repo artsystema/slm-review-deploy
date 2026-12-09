@@ -503,7 +503,6 @@ final class Application
           </div>
           <p id="model-caption" class="sr-only" hidden></p>
         </article>
-        <section id="notice" class="notice" aria-live="polite" data-i18n="notice.loading">Loading committed sessions...</section>
         <div id="chamber-lightbox-backdrop" class="chamber-lightbox-backdrop" hidden></div>
         <article class="panel viewer-card">
           <div id="evidence-selector" class="evidence-selector" role="tablist" aria-label="Layer evidence views" data-i18n-aria="evidence.aria"></div>
@@ -601,6 +600,7 @@ final class Application
             <div id="filmstrip" class="filmstrip" role="listbox" aria-label="Layer filmstrip" data-i18n-aria="timeline.filmstrip"></div>
           </div>
         </article>
+        <section id="notice" class="notice" aria-live="polite" data-i18n="notice.loading">Loading committed sessions...</section>
         <aside class="panel evidence-card">
           <aside id="chamber-live" class="chamber-live" aria-label="Live chamber" data-i18n-aria="chamber.title">
             <div class="chamber-live-heading">

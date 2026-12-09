@@ -83,28 +83,28 @@ test('chamber and build rail layouts work across widths; chamber access follows 
         const verdictBox = await page.locator('.evidence-main').boundingBox();
         assert.ok(verdictBox.x >= chamberBox.x + chamberBox.width - 1 && Math.abs(verdictBox.y - chamberBox.y) < 1.5, 'the verdict beside the camera, on its right');
         assert.ok(Math.abs((chamberBox.y + chamberBox.height) - (detailsBox.y + detailsBox.height - 1)) < 1.5, 'the camera runs the card’s full height');
-        assert.ok(noticeBox.y > modelBox.y + modelBox.height - 1 && noticeBox.x + noticeBox.width <= viewerBox.x, 'notice under the 3D preview, beside the viewer');
+        assert.ok(noticeBox.y >= viewerBox.y + viewerBox.height && Math.abs(noticeBox.x - viewerBox.x) < 1, 'notice directly below the viewer');
         // The viewer's column is its stage's width at full height: no dark bands.
         const stageBox = await page.locator('#stage').boundingBox();
         if (width >= 1280) {
           assert.ok(Math.abs(modelBox.x - detailsBox.x) < 1 && Math.abs(modelBox.width - detailsBox.width) < 1, 'side cards share one column');
-          const bottoms = [viewerBox.y + viewerBox.height, detailsBox.y + detailsBox.height];
-          assert.ok(Math.abs(bottoms[0] - bottoms[1]) < 2, `the side column should end with the viewer: ${bottoms.join(', ')}`);
+          const bottoms = [noticeBox.y + noticeBox.height, detailsBox.y + detailsBox.height];
+          assert.ok(Math.abs(bottoms[0] - bottoms[1]) < 2, `the side column should end with the notice: ${bottoms.join(', ')}`);
           assert.ok(Math.abs(stageBox.height - Math.min(800 * 0.64, 700)) < 1.5, `stage at full height at ${width} px`);
           assert.ok(Math.abs(stageBox.width - stageBox.height * 4 / 3) < 2, `the viewer is as wide as its 4:3 stage at ${width} px: ${stageBox.width} x ${stageBox.height}`);
           assert.ok(modelBox.width > 600, 'the side column takes the rest of the width');
         } else {
           // Narrower, the layer card spans both columns under them, and the
-          // 3D preview and notice end level with the viewer.
+          // 3D preview ends level with the notice.
           assert.ok(detailsBox.y > viewerBox.y + viewerBox.height, 'layer card under the viewer');
           assert.ok(Math.abs(detailsBox.width - (viewerBox.x + viewerBox.width - modelBox.x)) < 2, 'layer card spans both columns');
-          assert.ok(Math.abs((noticeBox.y + noticeBox.height) - (viewerBox.y + viewerBox.height)) < 2, 'side column ends with the viewer');
+          assert.ok(Math.abs((noticeBox.y + noticeBox.height) - (modelBox.y + modelBox.height)) < 2, 'side column ends with the notice');
           assert.ok(stageBox.width <= stageBox.height * 4 / 3 + 2, 'a narrowed stage keeps its shape rather than letterbox');
         }
       } else {
         // A phone leads with the machine: the camera and the layer's verdict,
         // then the counts, the frame, and the 3D preview last.
-        assert.ok(detailsBox.y < noticeBox.y && noticeBox.y < viewerBox.y && viewerBox.y < modelBox.y, 'phone cards stack: layer with camera, notice, frame, 3D preview');
+        assert.ok(detailsBox.y < viewerBox.y && viewerBox.y + viewerBox.height <= noticeBox.y && noticeBox.y < modelBox.y, 'phone cards stack: layer with camera, frame, notice, 3D preview');
         assert.ok(chamberBox.y < 140, `the camera is the first thing on a phone: ${chamberBox.y}`);
         const verdictBox = await page.locator('.evidence-main').boundingBox();
         assert.ok(verdictBox.y >= chamberBox.y + chamberBox.height - 1, 'a phone puts the camera across the top, the verdict under it');

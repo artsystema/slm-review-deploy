@@ -39,9 +39,9 @@ $log = strpos($empty, 'id="chamber-log-card"');
 if (strpos($empty, 'data-stream-url=""') === false
     || $notice === false || $grid === false || $model === false || $chamber === false
     || $viewer === false || $evidence === false || $log === false
-    // The 3D preview leads the grid, the notice under it, not in a row above;
+    // The 3D preview leads the grid and the notice follows the viewer;
     // the camera is part of the selected layer's card, after its verdict.
-    || !($grid < $model && $model < $notice && $notice < $viewer && $viewer < $evidence
+    || !($grid < $model && $model < $viewer && $viewer < $notice && $notice < $evidence
         && $evidence < $chamber && $chamber < $log)
     || substr_count($empty, 'id="model-card"') !== 1) {
     throw new RuntimeException('unconfigured panel is missing or misplaced');

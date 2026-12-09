@@ -14,8 +14,8 @@ left. The viewer's column is exactly as wide as its stage at full height
 `--stage-aspect`), so the frame fills the stage with no dark bands beside it;
 the side column takes the rest, at least 360 px (320 px under 1280 px), and
 a viewer squeezed by that minimum shrinks its stage in proportion rather than
-letterbox. The side column holds the **3D preview** card, the notice under
-it, and the selected-layer card, whose left part is the always-visible **Live
+letterbox. The notice sits directly below the viewer. The side column holds the
+**3D preview** card and the selected-layer card, whose left part is the always-visible **Live
 chamber** camera, flush with the card's edges and as tall as the card, with
 the layer's verdict on its right. The 3D stage fills its row with a square
 minimum and sits flush with the card under a compact heading. Where the side
@@ -24,7 +24,10 @@ column is too narrow for the verdict and the camera side by side (under
 its width, so `review.js` measures it), the selected-layer card spans the page
 under both columns instead. On phones (760 px and under) the cards stack:
 selected layer with the camera across its top (a phone is mostly a glance at
-the machine), notice, viewer, 3D preview.
+the machine), viewer, notice, 3D preview. Stat tiles temporarily show only
+the label and value. Their detail text remains available on hover.
+When dark curve drove the verdict and the recorded recovery has no matching
+current curve, the tile labels the held episode and omits the unrelated length.
 The camera is a 4:3 picture with a one-line heading and no frame or margin of
 its own, a hairline dividing it from the verdict: a status pill
 (connecting, live, starting, idle, paused, offline, stale) and the picture
@@ -704,7 +707,7 @@ pixels rather than the layers:
   selected layer's kicker reads `SELECTED LAYER · 600/600 · +18h 12m`, then
   what the stage shows when it is not the evidence itself (preview, loading,
   the number of views in the grid); hovering the figures says what the time
-  is. The status notice sits under the live camera, not in a row of its own. `captured_at` is the analysis timestamp: the frame's own time on a live
+  is. The status notice sits directly below the frame viewer. `captured_at` is the analysis timestamp: the frame's own time on a live
   `watch` run, and the replay's on a `batch` one. The manifest now carries
   `run.mode`, so a live build's figure is print time, a replay's is labelled
   `replay`, a session holding both claims neither, and a layer from a monitor

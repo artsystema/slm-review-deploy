@@ -450,7 +450,7 @@ body.chamber-lightbox-active { overflow: hidden; }
   --side-min: 360px;
   --side-stack-below: 576px;
   display: grid;
-  grid-template-areas: "model viewer" "notice viewer" "details viewer";
+  grid-template-areas: "model viewer" "details viewer" "details notice";
   grid-template-columns: minmax(var(--side-min), 1fr) minmax(0, calc(var(--stage-height) * var(--stage-aspect, 4 / 3) + 2px));
   grid-template-rows: 1fr auto auto;
   gap: 10px;
@@ -459,15 +459,15 @@ body.chamber-lightbox-active { overflow: hidden; }
 .selected-grid > .model-card { grid-area: model; }
 .viewer-card { grid-area: viewer; }
 .evidence-card { grid-area: details; }
-/* Under the 3D preview, not a row of its own across the page. */
+/* Directly below the frame viewer at every breakpoint. */
 .selected-grid > .notice { grid-area: notice; }
 /* A side column too narrow for the verdict and the camera side by side would
    stack them and run far past the viewer; the layer card takes the full width
-   under both columns instead, and the 3D preview and notice end with the
-   viewer. Which one depends on the screen's height as much as its width, so
+   under both columns instead, and the 3D preview ends level with the
+   notice. Which one depends on the screen's height as much as its width, so
    it is measured (review.js) rather than guessed by a breakpoint. */
 @media (min-width: 761px) {
-  .selected-grid.is-narrow-side { grid-template-areas: "model viewer" "notice viewer" "details details"; }
+  .selected-grid.is-narrow-side { grid-template-areas: "model viewer" "model notice" "details details"; }
 }
 
 /* ---------- viewer ---------- */
@@ -1102,10 +1102,8 @@ body.chamber-lightbox-active { overflow: hidden; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.layer-stat small { overflow: hidden; color: var(--text-dim); font-size: 9px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-/* Every tile keeps its note's line, so a row of tiles is one height whichever
-   layer is selected and the card does not twitch as a drag crosses layers. */
-.layer-stat small:empty::before { content: "\00a0"; }
+/* Temporarily hide the detail line. The tile title still includes it. */
+.layer-stat small { display: none; }
 .layer-stat > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layer-stat.is-missing b { color: var(--warn); font-size: 12px; font-weight: 500; }
 .layer-stat.is-warning { background: color-mix(in srgb, var(--warn) 12%, var(--panel-2)); }
@@ -1239,8 +1237,7 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 .argon-runway { margin-top: 3px; color: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; }
 .argon-runway[data-state="muted"] { color: var(--text-dim); }
 
-/* Top left of the page: as tall as the viewer leaves it beside the notice
-   and the selected layer, never shorter than its stage's minimum. */
+/* The top-left preview can grow with the grid and keeps its square minimum. */
 .model-card { display: flex; flex-direction: column; background: var(--viewer); }
 .model-stage {
   position: relative;
@@ -1516,8 +1513,8 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
   .follow-toggle.is-following .follow-dot { animation: none; }
 }
 
-/* Narrower than a laptop the side column holds only the 3D preview and the
-   notice (see .is-narrow-side), so it can be narrower. And a third of the row
+/* Narrower than a laptop the side column can hold the 3D preview alone
+   (see .is-narrow-side), so it can be narrower. And a third of the row
    is too little for a chart: the defect chart takes the row, argon and timing
    share the next. */
 @media (max-width: 1279px) {
@@ -1548,7 +1545,7 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
   /* One column: the live camera and the selected layer's verdict first, as a
      phone is mostly a glance at the machine, then the counts, the frame, and
      the 3D preview, which on a phone is a look rather than the place to start. */
-  .selected-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "details" "notice" "viewer" "model"; grid-template-rows: auto; }
+  .selected-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "details" "viewer" "notice" "model"; grid-template-rows: auto; }
   .chamber-media { max-height: 56vh; }
   .chamber-live.is-lightbox { inset: 2vh 2vw; width: 96vw; height: 96vh; }
   .chamber-live.is-lightbox .chamber-media { max-height: none; }

@@ -2000,7 +2000,16 @@ function renderSidebar() {
       typeof curve.skeleton_pixels === 'number' ? t('curve.length_value', { value: Math.round(curve.skeleton_pixels) }) : null,
       typeof curve.span_px === 'number' ? t('curve.span_value', { value: Math.round(curve.span_px) }) : null,
     ].filter(Boolean).join(' / ');
-    statValues.push({ label: t('fact.dark_curve'), value: valueLabel(severity), note: measurements || null, missing: false, tone: severityTone(curve.severity) });
+    // Driver 5 is the recorded dark-curve verdict. During quiet recovery
+    // the current candidate can be elsewhere than the held warning.
+    const held = metrics.severity_driver === 5 && layer.analysis.state === 'fading'
+      && metrics.dark_curve_associated_continuation === 0 && curve.severity >= 2;
+    statValues.push({
+      label: t('fact.dark_curve'),
+      value: held ? `${valueLabel(severity)} (${t('selected.held')})` : valueLabel(severity),
+      note: held ? null : measurements || null,
+      tone: severityTone(curve.severity),
+    });
   }
   const frontState = metrics.powder_front_state_code;
   if (typeof frontState === 'number' && Number.isFinite(frontState)) {

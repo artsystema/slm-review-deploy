@@ -32,7 +32,7 @@ const layers = Array.from({ length: 600 }, (_, position) => {
     analysis: {
       status: 'completed',
       severity: flagged ? 'warning' : 'none',
-      state: flagged ? 'deficit' : 'clear',
+      state: flagged ? 'fading' : 'clear',
       confidence: flagged ? 0.82 : 0,
       deficit_area_frac: flagged ? 0.004 + (position % 5) * 0.001 : 0.0002 + (position % 7) * 0.00004,
       renewal_unrenewed_frac: renewal ? (flagged ? 0.006 : 0.0001) : null,
@@ -59,6 +59,8 @@ const layers = Array.from({ length: 600 }, (_, position) => {
         dark_curve_skeleton_pixels: flagged ? 180 + (position % 20) : 0,
         dark_curve_span_px: flagged ? 150 + (position % 12) : 0,
         dark_curve_severity_reported: flagged ? 2 : 0,
+        dark_curve_associated_continuation: 0,
+        severity_driver: flagged ? 5 : 0,
         bottom_edge_severity_reported: flagged ? 2 : 0,
         broad_dark_severity_reported: flagged ? 3 : 0,
         broad_dark_episode_held: flagged ? 1 : 0,
@@ -190,6 +192,7 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
 
       const stats = page.locator('#layer-stats .layer-stat');
       assert.equal(await stats.count(), 5);
+      assert.equal(await stats.locator('small:visible').count(), 0);
       assert.deepEqual(await stats.locator('span').allTextContents(), ['Deficit area', 'Unrenewed', 'Confidence', 'State', 'Dark curve']);
       // Measured once the layer's detail has landed (the scan time needs it)
       // and in one evaluation: the sidebar re-renders when the detail
@@ -231,16 +234,16 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       assert.equal(await page.locator('#timeline-count').count(), 0);
       assert.equal(await page.locator('.keyboard-hint').count(), 0);
       // Nothing sits over the frame; position and elapsed ride in the
-      // selected layer's kicker, and the notice sits under the 3D preview.
+      // selected layer's kicker, and the notice sits under the viewer.
       assert.equal(await page.locator('#stage-hint').count(), 0);
       assert.match(await page.locator('#layer-position').textContent(), /^600\/600 · \+9h 59m/);
       assert.equal(await page.locator('#layer-view-note').textContent(), '');
-      assert.equal(await page.locator('.selected-grid > #notice').count(), 1);
+      assert.equal(await page.locator('.viewer-card + #notice').count(), 1);
       if (width > 760) {
         const model = await page.locator('#model-card').boundingBox();
         const notice = await page.locator('#notice').boundingBox();
         const viewer = await page.locator('.viewer-card').boundingBox();
-        assert.ok(notice.y > model.y + model.height - 1 && notice.x + notice.width <= viewer.x, 'notice sits under the 3D preview, beside the viewer');
+        assert.ok(notice.y >= viewer.y + viewer.height && Math.abs(notice.x - viewer.x) < 1, 'notice sits under the viewer');
         assert.ok(Math.abs(model.y - viewer.y) < 1, '3D preview and viewer start level: no notice row above them');
       }
       // The argon snapshot moved to the argon card: the selected layer's
@@ -571,7 +574,10 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
     assert.match(await flaggedPage.locator('#layer-stats .layer-stat').nth(5).locator('small').textContent(), /\+5.4 px over 3 layers \/ 83% agree/);
     assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(0).getAttribute('class'), 'layer-stat is-warning');
     assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(1).getAttribute('class'), 'layer-stat is-critical');
-    assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(4).getAttribute('class'), 'layer-stat is-warning');
+    const heldCurve = flaggedPage.locator('#layer-stats .layer-stat').nth(4);
+    assert.equal(await heldCurve.getAttribute('class'), 'layer-stat is-warning');
+    assert.match(await heldCurve.locator('b').textContent(), /Warning \(held episode\)/i);
+    assert.doesNotMatch(await heldCurve.getAttribute('title'), /px/);
     assert.equal(await flaggedPage.locator('#layer-stats .layer-stat').nth(5).getAttribute('class'), 'layer-stat is-warning');
     await flaggedPage.close();
 

@@ -310,16 +310,13 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     await until(() => canvasImage(page), image => image === hiddenSupports, 'support geometry is hidden again');
     assert.equal(await page.locator('#model-pan').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#model-pan').getAttribute('aria-label'), 'Pan: a drag moves the view');
-    // Top left of the page, where the camera was: level with the viewer
-    // beside it, and as tall as the viewer leaves it over the notice and the
-    // selected layer's card.
+    // The top-left preview begins level with the frame viewer beside it.
     const card = await page.locator('#model-card').boundingBox();
     assert.ok(stageBox.height >= stageBox.width - 1, 'the desktop stage is at least square');
     assert.ok(Math.abs(stageBox.x - card.x - 1) < 1 && Math.abs(stageBox.width - card.width + 2) < 1, 'the stage is flush with the card');
     const viewer = await page.locator('.viewer-card').boundingBox();
-    const notice = await page.locator('#notice').boundingBox();
     assert.ok(card.x < viewer.x && Math.abs(card.y - viewer.y) < 2 && card.width > 450, '3D card leads the side column beside the viewer');
-    assert.ok(notice.y > card.y + card.height && card.height > 400, '3D card fills the column above the notice');
+    assert.ok(card.height > 400, '3D preview fills its card');
     assert.equal(await page.locator('.selected-grid > #model-card').count(), 1);
     if (process.env.REVIEW_SCREENSHOTS) {
       await page.locator('#model-card').screenshot({ path: join(process.env.REVIEW_SCREENSHOTS, 'review-3d-latest.png') });
