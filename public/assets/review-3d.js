@@ -25,6 +25,9 @@ out vec3 world;
 void main() {
   // Pass 3 draws the cap: a unit quad stretched over the part's footprint.
   world = pass == 3 ? vec3(origin.xy + q.xy * step.xy, cutZ) : origin + q * step;
+  // The estimated support has just two levels. Move its entire top with
+  // the cut, leaving the original height for the future ghost (pass 2).
+  if (pass == 6) world.z = min(world.z, cutZ);
   gl_Position = mvp * vec4(world, 1.0);
 }`;
 
@@ -72,6 +75,13 @@ void main() {
   } else if (pass == 5) {
     if (world.z > cutZ) discard;
     color = vec4(supportColor * shade, 1.0);
+  } else if (pass == 6) {
+    // A translucent, hatched footprint, independent of the verdict palette.
+    float stripe = (world.x + world.y) / 4.0;
+    float hatch = smoothstep(0.32, 0.46, abs(fract(stripe) - 0.5));
+    hatch *= 1.0 - smoothstep(0.2, 0.5, fwidth(stripe));
+    bool rim = abs(n.z) < 0.5 && abs(world.z - cutZ) < fwidth(world.z);
+    color = rim ? vec4(ringColor, 0.9) : vec4(supportColor, 0.24 + 0.23 * hatch);
   } else {
     color = vec4(plateColor, 1.0);
   }
@@ -90,6 +100,82 @@ const ORBIT_FRAME_MS = 1000 / 30;
 // Narrowest width-to-height at which the default view still shows the whole
 // build across; a narrower canvas moves the camera back rather than crop it.
 const FIT_ASPECT = 1.2;
+
+/**
+ * Parts-only jobs: project each raised mesh onto a small XY grid and extrude
+ * its silhouette up to its minimum Z (the encoder's quantisation origin).
+ * Sample the union of triangles, so winding, open meshes and overlapping
+ * surfaces need no special treatment. Keep gaps between islands and holes.
+ * The grid, scan work and output budget are shared across the whole job.
+ */
+export function estimatedSupports(parts) {
+  if (parts.some(part => part.isSupport)) return [];
+  const raised = parts.filter(({ origin, step }) => origin[2] > 0 && origin.every(Number.isFinite)
+    && step.every(value => Number.isFinite(value) && value > 0));
+  const size = Math.floor(384 / Math.sqrt(raised.length));
+  if (!raised.length || size < 1) return [];
+  const scale = 65535 / size;
+  const mask = new Uint8Array(size * size);
+  const meshes = [];
+  let rowsLeft = 4000000;
+  let quadsLeft = 25000;
+  for (const { positions: p, indices, origin, step } of raised) {
+    mask.fill(0);
+    // Intersect each row centre with the long edge and one short edge.
+    const cell = value => Math.ceil(value / scale - 0.5);
+    const atY = (a, b, y) => p[a] + (p[b] - p[a]) * (y - p[a + 1]) / (p[b + 1] - p[a + 1]);
+    for (let i = 0; i < indices.length; i += 3) {
+      let a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+      if (p[a + 1] > p[b + 1]) [a, b] = [b, a];
+      if (p[b + 1] > p[c + 1]) [b, c] = [c, b];
+      if (p[a + 1] > p[b + 1]) [a, b] = [b, a];
+      const end = cell(p[c + 1]);
+      for (let row = cell(p[a + 1]); row < end; row += 1) {
+        if (--rowsLeft < 0) return [];
+        const y = (row + 0.5) * scale;
+        const x1 = cell(atY(a, c, y));
+        const x2 = cell(y < p[b + 1] ? atY(a, b, y) : atY(b, c, y));
+        mask.fill(1, row * size + Math.min(x1, x2), row * size + Math.max(x1, x2));
+      }
+    }
+
+    // One top strip per occupied run. Walls only on exposed edges, since
+    // internal walls would accumulate opacity as the camera turns.
+    const vertices = [];
+    const faces = [];
+    function quad(...corners) {
+      const i = vertices.length / 3;
+      vertices.push(...corners);
+      faces.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    }
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size;) {
+        if (!mask[y * size + x]) { x += 1; continue; }
+        const start = x;
+        while (x < size && mask[y * size + x]) {
+          for (const direction of [-1, 1]) {
+            if (mask[(y + direction) * size + x]) continue;
+            if (--quadsLeft < 0) return [];
+            const edge = direction < 0 ? y : y + 1;
+            quad(x, edge, 0, x + 1, edge, 0, x + 1, edge, 1, x, edge, 1);
+          }
+          x += 1;
+        }
+        quadsLeft -= 3;
+        if (quadsLeft < 0) return [];
+        for (const edge of [start, x]) {
+          quad(edge, y, 0, edge, y + 1, 0, edge, y + 1, 1, edge, y, 1);
+        }
+        quad(start, y, 1, x, y, 1, x, y + 1, 1, start, y + 1, 1);
+      }
+    }
+    if (faces.length) meshes.push({
+      positions: Uint16Array.from(vertices), indices: Uint32Array.from(faces),
+      origin: [origin[0], origin[1], 0], step: [step[0] * scale, step[1] * scale, origin[2]],
+    });
+  }
+  return meshes;
+}
 
 /**
  * The height the view turns about, so the parts sit in the middle of it.
@@ -149,6 +235,10 @@ export function centreHeight(parts, bounds, { samples = 12000, turns = 8 } = {})
   return (below + above) / 2;
 }
 
+/**
+ * @param {HTMLElement} container
+ * @param {{onStatus?: (status: string, error?: unknown) => void, orbit?: boolean}} [options]
+ */
 export function createModelView(container, { onStatus = () => {}, orbit = true } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'model-canvas';
@@ -159,6 +249,8 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
   let program = null;
   let uniforms = {};
   let meshes = [];
+  let estimates = [];
+  let estimateBuffers = [];
   let showSupports = false;
   let plate = null;
   let cap = null;
@@ -208,12 +300,14 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
   function upload() {
     if (!gl || !geometry) return;
     for (const mesh of meshes) release(mesh);
+    for (const mesh of estimateBuffers) release(mesh);
     if (plate) release(plate);
     if (cap) release(cap);
     meshes = geometry.parts.map(part => ({
       ...buffers(part.positions, part.indices, part.origin, part.step),
       isSupport: part.isSupport,
     }));
+    estimateBuffers = estimates.map(part => buffers(part.positions, part.indices, part.origin, part.step));
     const [plateX, plateY] = geometry.header.plate_mm || [geometry.header.bounds.max[0], geometry.header.bounds.max[1]];
     plate = buffers(new Uint16Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]), new Uint32Array([0, 1, 2, 0, 2, 3]),
       [0, 0, -0.05], [plateX, plateY, 1]);
@@ -350,8 +444,16 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
 
     // What is still to be printed, faint, behind and above the cut.
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    // Keep the cleared canvas opaque. Blending alpha a second time lets
+    // the page background wash out overlapping ghosts in the light theme.
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     gl.depthMask(false);
+    if (showSupports) {
+      for (const mesh of estimateBuffers) {
+        if (cutZ > 0) drawMesh(mesh, 6);
+        if (cutZ < mesh.step[2]) drawMesh(mesh, 2);
+      }
+    }
     for (const mesh of meshes) if (!mesh.isSupport || showSupports) drawMesh(mesh, 2);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
@@ -465,6 +567,7 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
   canvas.addEventListener('webglcontextrestored', () => {
     lost = false;
     meshes = [];
+    estimateBuffers = [];
     plate = cap = rankTexture = null;
     if (init()) {
       upload();
@@ -588,8 +691,9 @@ export function createModelView(container, { onStatus = () => {}, orbit = true }
   return {
     supported,
     canvas,
-    setGeometry(next) {
+    setGeometry(next, footprints = []) {
       geometry = next;
+      estimates = footprints;
       centreZ = centreHeight(next.parts.filter(part => !part.isSupport), next.header.bounds);
       upload();
       invalidate();

@@ -24,12 +24,19 @@ const header = JSON.parse(raw.subarray(12, bodyStart));
 const sample = header.parts[0];
 const origin = sample.quantization.origin.map((value, axis) => axis === 0 ? value - 55 : value);
 header.parts.push({ ...sample, kind: 'support', name: 'fixture-support', quantization: { ...sample.quantization, origin } });
-const headerBytes = Buffer.from(JSON.stringify(header));
-const padded = Buffer.alloc(Math.ceil(headerBytes.length / 4) * 4, 32);
-headerBytes.copy(padded);
-const prefix = Buffer.from(raw.subarray(0, 12));
-prefix.writeUInt32LE(padded.length, 8);
-const withSupports = gzipSync(Buffer.concat([prefix, padded, raw.subarray(bodyStart)]));
+function withHeader(metadata) {
+  const headerBytes = Buffer.from(JSON.stringify(metadata));
+  const padded = Buffer.alloc(Math.ceil(headerBytes.length / 4) * 4, 32);
+  headerBytes.copy(padded);
+  const prefix = Buffer.from(raw.subarray(0, 12));
+  prefix.writeUInt32LE(padded.length, 8);
+  return gzipSync(Buffer.concat([prefix, padded, raw.subarray(bodyStart)]));
+}
+const withSupports = withHeader(header);
+const raised = JSON.parse(raw.subarray(12, bodyStart));
+for (const part of raised.parts) part.quantization.origin[2] = 12;
+raised.bounds.min[2] += 12;
+raised.bounds.max[2] += 12;
 
 // A development fixture, not printer data: layers 1755-2354 of a 2400-layer
 // job, a run of warnings at 2056-2084 and one layer the monitor could not
@@ -527,7 +534,47 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     await legacy.locator('#model-stage[data-state="ready"]').waitFor();
     assert.equal(await legacy.getByRole('button', { name: 'Supports', exact: true }).count(), 0);
     assert.match(await legacy.locator('#model-caption').textContent(), /Support geometry is unavailable/);
+    assert.equal(await legacy.locator('#model-supports').isVisible(), false, 'both parts touch the plate');
     await legacy.close();
+
+    geometryFile = withHeader(raised);
+    geometrySha = createHash('sha256').update(geometryFile).digest('hex');
+    // Only the estimate can change before the first part starts at 12 mm.
+    const preview = await browser.newPage({ viewport: { width: 1400, height: 1000 }, reducedMotion: 'reduce' });
+    await preview.route('https://live.example.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '' }));
+    [10, 150, 300].forEach((index, i) => { layers[i].index = index; });
+    await preview.goto(`http://127.0.0.1:${server.address().port}/`);
+    await preview.locator('#model-stage[data-state="ready"]').waitFor();
+    const estimate = preview.getByRole('button', { name: 'Est. supports', exact: true });
+    assert.equal(await estimate.getAttribute('aria-pressed'), 'true');
+    assert.match(await preview.locator('#model-caption').textContent(), /Estimated supports project/);
+    assert.equal(await preview.locator('#model-legend span').last().textContent(), 'Est. supports');
+    await preview.keyboard.press('Home');
+    await preview.locator('#model-label', { hasText: 'layer 10 · z 0.40 mm' }).waitFor();
+    await estimate.click();
+    await preview.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const bare = await canvasImage(preview);
+    await estimate.click();
+    const first = await until(() => canvasImage(preview), image => image !== bare, 'the footprint is visible');
+    await preview.locator('#model-heading').click();
+    await preview.keyboard.press('ArrowRight');
+    await preview.locator('#model-label', { hasText: 'layer 150 · z 6.00 mm' }).waitFor();
+    const middle = await until(() => canvasImage(preview), image => image !== first, 'the support rises with the cut');
+    if (process.env.REVIEW_SCREENSHOTS) {
+      await preview.locator('#model-card').screenshot({ path: join(process.env.REVIEW_SCREENSHOTS, 'estimated-supports.png') });
+    }
+    await preview.keyboard.press('ArrowRight');
+    await preview.locator('#model-label', { hasText: 'layer 300 · z 12.00 mm' }).waitFor();
+    await until(() => canvasImage(preview), image => image !== middle, 'the support reaches the part');
+    await preview.keyboard.press('ArrowLeft');
+    await until(() => canvasImage(preview), image => image === middle, 'the support follows the cut backwards');
+    await preview.keyboard.press('Home');
+    await until(() => canvasImage(preview), image => image === first, 'the support returns to the initial height');
+    await estimate.click();
+    await until(() => canvasImage(preview), image => image === bare, 'hiding estimates restores the parts alone');
+    await preview.locator('#language-select').selectOption('uk');
+    assert.equal(await preview.locator('#model-supports').textContent(), 'Умовні опори');
+    await preview.close();
 
     // Before the monitor has published geometry the card says so, and does not
     // pretend to have drawn anything.

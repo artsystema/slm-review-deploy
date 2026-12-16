@@ -73,8 +73,8 @@ import {
 // and centring, and the pan and touch-hint keys: review-3d.js and
 // review-i18n.js moved to -4; review-core.js did not change.
 } from './review-core.js?v=20261209';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261209';
-import { createModelView } from './review-3d.js?v=20261209';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261216';
+import { createModelView, estimatedSupports } from './review-3d.js?v=20261216';
 import { createDecisionPanel } from './decision-panel.js?v=20261206';
 
 const LANGUAGE_KEY = 'slm-review-language';
@@ -4156,6 +4156,7 @@ const model = {
   info: null,
   geometry: null,
   showSupports: false,
+  estimated: false,
   uniform: true,
   error: '',
   checkedAt: 0,
@@ -4188,6 +4189,7 @@ async function loadGeometry() {
     model.key = key;
     model.info = null;
     model.geometry = null;
+    model.estimated = false;
     model.showSupports = false;
     model.view?.setShowSupports(false);
     model.status = 'absent';
@@ -4227,7 +4229,11 @@ async function loadGeometry() {
     model.uniform = uniformLayers(parsed);
     model.status = 'ready';
     model.view.setColors(modelColors());
-    model.view.setGeometry(parsed);
+    const footprints = parsed.thickness > 0 ? estimatedSupports(parsed.parts) : [];
+    model.estimated = footprints.length > 0;
+    model.showSupports = model.estimated;
+    model.view.setGeometry(parsed, footprints);
+    model.view.setShowSupports(model.showSupports);
     updateModelRanks();
     updateModelCut();
     renderModel();
@@ -4289,10 +4295,13 @@ function renderModelLabel() {
 
 function renderModel() {
   const ready = model.status === 'ready';
-  const hasSupports = ready && model.geometry.parts.some(part => part.isSupport);
+  const hasSupports = ready && (model.estimated || model.geometry.parts.some(part => part.isSupport));
+  const supportLabel = model.estimated ? 'model.estimated_supports' : 'model.supports';
   modelStage.dataset.state = model.status;
   modelControls.hidden = !ready;
   modelSupports.hidden = !hasSupports;
+  modelSupports.textContent = t(supportLabel);
+  modelSupports.title = model.estimated ? t('model.estimate_hint') : '';
   modelSupports.setAttribute('aria-pressed', String(hasSupports && model.showSupports));
   modelLegend.hidden = !ready;
   modelCaption.hidden = !ready;
@@ -4317,7 +4326,8 @@ function renderModel() {
   // stays with it, but out of the way: read out with the stage, and the
   // heading's hover title. The controls are a corner of the stage itself.
   modelCaption.textContent = [
-    t(hasSupports ? 'model.caption' : 'model.caption_parts', { job: header.job_name || model.info?.job_name || '?' }),
+    t(hasSupports && !model.estimated ? 'model.caption' : 'model.caption_parts', { job: header.job_name || model.info?.job_name || '?' }),
+    model.estimated ? t('model.estimate_hint') : '',
     cell ? t('model.simplified', { cell: cell.toLocaleString(localeFor(language)), triangles }) : t('model.exact', { triangles }),
     model.uniform ? '' : t('model.nonuniform'),
   ].filter(Boolean).join(' ');
@@ -4327,7 +4337,7 @@ function renderModel() {
     ...MODEL_RANKS.map(rank => [`model.legend.${rank}`, `--model-${rank.replace('_', '-')}`, '']),
     ['model.legend.current', '--model-ring', ''],
     ['model.legend.ghost', '--model-ghost', 'is-ghost'],
-    ...(hasSupports && model.showSupports ? [['model.supports', '--model-support', '']] : []),
+    ...(hasSupports && model.showSupports ? [[supportLabel, '--model-support', model.estimated ? 'is-estimate' : '']] : []),
   ];
   modelLegend.replaceChildren(...entries.map(([key, color, extra]) => {
     const item = document.createElement('span');

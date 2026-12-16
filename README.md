@@ -772,10 +772,16 @@ What it shows:
 - **The cut face** is the selected layer's cross-section, filled in that
   layer's own colour (the selection colour for a normal layer).
 - **Above the cut** is a faint ghost: what is still to be printed.
-- **Supports** start hidden for each session. The toggle appears when the
-  publication contains support geometry. Visible supports use a separate
-  colour below the cut and a faint ghost above it. Older parts-only
-  publications retain their parts preview.
+- **Supports** toggles published support meshes. They start hidden and use
+  a separate colour below the cut and a faint ghost above it.
+- **Est. supports** appears instead when a parts-only job has raised meshes
+  and a usable layer thickness. The viewer projects each mesh onto the plate
+  and extrudes its footprint up to that mesh's lowest point. The translucent
+  hatching rises with the selected layer, with a faint ghost above the cut.
+  It starts visible and can be switched off. This estimate can miss fine gaps,
+  fill space under overhangs and miss supports above the lowest point. Parts
+  touching the plate get no estimate. If the projection exceeds the viewer's
+  budget the parts remain available on their own.
 - Drag to turn, Ctrl + wheel or the buttons to zoom, double-click to reset. A
   plain wheel scrolls the page. With the canvas focused, the arrow keys turn
   the view instead of stepping layers.
@@ -800,7 +806,8 @@ States: *not available* until the monitor publishes geometry for the session
 (the page checks again every five minutes while it is open, and likewise after
 a download that failed), *loading*, and
 explicit messages when WebGL2 is missing, the file cannot be read, or the
-graphics context is lost. Nothing is drawn from a guess.
+graphics context is lost. The viewer needs a published part mesh even for
+estimated supports.
 
 Requests: `GET /api/v1/geometry?monitor_instance_id=…&session_id=…` returns
 the session's `geometry` descriptor or `null`; `GET /api/v1/geometry/<sha256>`
@@ -815,7 +822,7 @@ replaces it and a delayed old link does not.
 
 Limits to keep in mind: simplification keeps the shape, not fine features
 (walls thinner than its grid close up), though a closed part stays closed;
-only parts are shown, never supports; and a job whose parts change after the
+estimated supports cannot establish what was actually printed. A job whose parts change after the
 session starts keeps the preview it was first given until the monitor
 publishes a newer one.
 

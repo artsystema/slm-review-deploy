@@ -1274,6 +1274,7 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 .model-legend span { display: flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 10px; line-height: 1.2; white-space: nowrap; }
 .model-legend i { display: inline-block; flex: 0 0 auto; width: 9px; height: 9px; border-radius: 2px; background: var(--swatch); }
 .model-legend i.is-ghost { opacity: .45; }
+.model-legend i.is-estimate { background: repeating-linear-gradient(135deg, var(--swatch) 0 2px, transparent 2px 4px); }
 .model-hint { position: absolute; z-index: 1; right: 8px; bottom: 8px; max-width: calc(100% - 16px); margin: 0; padding: 3px 8px; border-radius: 6px; background: var(--overlay-control); color: var(--text-dim); font-size: 10px; line-height: 1.35; text-align: right; pointer-events: none; }
 .model-controls[hidden],
 .model-controls button[hidden],
