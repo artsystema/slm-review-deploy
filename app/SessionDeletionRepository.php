@@ -20,10 +20,13 @@ final class SessionDeletionRepository
      */
     public function delete(mixed $body): array
     {
+        $expectedPack = $body['expected_archive_id'] ?? null;
+        if (is_array($body)) {
+            unset($body['expected_archive_id']);
+        }
         [$monitorId, $sessionId, $expectedName, $expectedCount] = self::validate($body);
         $orphanPaths = [];
         $geometryPaths = [];
-        $orphanBytes = 0;
         $publicationCount = 0;
         $this->database->beginTransaction();
         try {
@@ -61,6 +64,18 @@ final class SessionDeletionRepository
             $ended->execute(['monitor_id' => $monitorId, 'session_id' => $sessionId]);
             if ($ended->fetchColumn() === false) {
                 throw new HttpError(409, 'an active or unterminated session cannot be deleted');
+            }
+
+            $pack = $this->database->prepare(
+                'SELECT id, state, bytes_written FROM session_packs WHERE monitor_instance_id=? AND session_local_id=? FOR UPDATE'
+            );
+            $pack->execute([$monitorId, $sessionId]);
+            $archive = $pack->fetch();
+            if (($archive['id'] ?? null) !== $expectedPack || ($archive && $archive['state'] !== 'ready')) {
+                throw new HttpError(409, 'session storage changed or is busy; refresh before deleting');
+            }
+            if ($archive) {
+                $this->database->prepare('DELETE FROM session_packs WHERE id=?')->execute([$archive['id']]);
             }
 
             $media = $this->database->prepare(
@@ -118,8 +133,7 @@ final class SessionDeletionRepository
                 $orphanGeometry->execute(['sha256' => $geometryHash]);
                 $orphan = $orphanGeometry->fetch();
                 if (is_array($orphan)) {
-                    $geometryPaths[] = (string) $orphan['storage_path'];
-                    $orphanBytes += (int) $orphan['size_bytes'];
+                    $geometryPaths[$orphan['storage_path']] = (int) $orphan['size_bytes'];
                     $this->database->prepare('DELETE FROM geometry_objects WHERE sha256 = :sha256')
                         ->execute(['sha256' => $geometryHash]);
                 }
@@ -141,8 +155,7 @@ final class SessionDeletionRepository
                 $orphans = $this->database->prepare($sql);
                 $orphans->execute($parameters);
                 foreach ($orphans->fetchAll() as $orphan) {
-                    $orphanPaths[] = (string) $orphan['storage_path'];
-                    $orphanBytes += (int) $orphan['size_bytes'];
+                    $orphanPaths[$orphan['storage_path']] = (int) $orphan['size_bytes'];
                 }
                 if ($orphanPaths !== []) {
                     $deleteObjects = $this->database->prepare(
@@ -164,10 +177,26 @@ final class SessionDeletionRepository
 
         $filesDeleted = 0;
         $fileErrors = 0;
-        foreach ([...$orphanPaths, ...$geometryPaths] as $path) {
+        $bytesReleased = 0;
+        if ($archive) {
+            $path = $this->mediaStore->packPath($archive['id']);
+            if (is_file($path) && @unlink($path)) {
+                $filesDeleted++;
+                $bytesReleased += (int) $archive['bytes_written'];
+            } else {
+                $fileErrors++;
+                error_log('SLM remote review could not remove pack ' . $archive['id']);
+            }
+        }
+        foreach ($orphanPaths + $geometryPaths as $path => $size) {
             try {
+                // Packed objects retain their original storage path in MySQL.
+                if (!is_file($this->mediaStore->absolutePath($path))) {
+                    continue;
+                }
                 if ($this->mediaStore->deleteObject($path)) {
                     $filesDeleted++;
+                    $bytesReleased += $size;
                     continue;
                 }
             } catch (\Throwable $exception) {
@@ -182,7 +211,7 @@ final class SessionDeletionRepository
             'publications_deleted' => $publicationCount,
             'media_objects_deleted' => count($orphanPaths),
             'geometry_objects_deleted' => count($geometryPaths),
-            'media_bytes_released' => $orphanBytes,
+            'media_bytes_released' => $bytesReleased,
             'media_files_deleted' => $filesDeleted,
             'media_file_errors' => $fileErrors,
         ];
@@ -195,7 +224,7 @@ final class SessionDeletionRepository
         $actualKeys = is_array($body) && !array_is_list($body) ? array_keys($body) : [];
         sort($actualKeys);
         if (!is_array($body) || array_is_list($body) || $actualKeys !== $keys) {
-            throw new HttpError(422, 'session deletion body has invalid fields');
+            throw new HttpError(422, 'session confirmation has invalid fields');
         }
         $monitorId = $body['monitor_instance_id'];
         $sessionId = $body['session_local_id'];
@@ -206,7 +235,7 @@ final class SessionDeletionRepository
             || !is_int($sessionId) || $sessionId <= 0
             || !is_string($name) || $name === '' || strlen($name) > 255
             || !is_int($count) || $count <= 0) {
-            throw new HttpError(422, 'session deletion identity or confirmation is invalid');
+            throw new HttpError(422, 'session identity or confirmation is invalid');
         }
         return [$monitorId, $sessionId, $name, $count];
     }

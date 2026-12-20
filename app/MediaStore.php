@@ -63,7 +63,8 @@ final class MediaStore
             return new StoredMedia($relative, filesize($destination) ?: 0);
         }
         $temporary = $destination . '.' . bin2hex(random_bytes(8)) . '.partial';
-        if (file_put_contents($temporary, $contents, LOCK_EX) === false) {
+        if (@file_put_contents($temporary, $contents, LOCK_EX) !== strlen($contents)) {
+            @unlink($temporary);
             throw new RuntimeException('could not write media object');
         }
         if (!@rename($temporary, $destination)) {
@@ -79,6 +80,25 @@ final class MediaStore
     public function absolutePath(string $relativePath): string
     {
         return $this->pathFor($relativePath);
+    }
+
+    public function packPath(string $id): string
+    {
+        if (preg_match('/^[0-9a-f]{32}$/D', $id) !== 1) {
+            throw new HttpError(422, 'invalid session storage ID');
+        }
+        return rtrim($this->storageDirectory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . "session-{$id}.bin";
+    }
+
+    public function objectPath(string $key): string
+    {
+        $hash = substr($key, 1);
+        $prefix = substr($hash, 0, 2);
+        return $this->pathFor(match ($key[0]) {
+            'm' => "objects/{$prefix}/{$hash}.jpg",
+            'g' => "geometry/{$prefix}/{$hash}.slmg.gz",
+            default => throw new RuntimeException('invalid object type'),
+        });
     }
 
     public function deleteObject(string $relativePath): bool

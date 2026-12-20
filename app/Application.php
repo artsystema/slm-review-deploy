@@ -18,6 +18,8 @@ final class Application
         private SessionDeletionRepository $sessionDeletion,
         private GeometryRepository $geometry,
         private MediaStore $mediaStore,
+        private SessionArchive $archive,
+        private SessionExport $export,
     ) {
     }
 
@@ -37,6 +39,8 @@ final class Application
             new SessionDeletionRepository($database, $mediaStore),
             new GeometryRepository($database, $mediaStore),
             $mediaStore,
+            new SessionArchive($database, $mediaStore),
+            new SessionExport($database, $mediaStore),
         );
         try {
             $application->dispatch(Request::fromGlobals());
@@ -134,7 +138,7 @@ final class Application
             }
             $file = $this->mediaStore->absolutePath($object['path']);
             if (!is_file($file)) {
-                throw new HttpError(404, 'geometry object is unavailable');
+                Response::packedMedia($this->archive->packedBytes('geometry', $matches[1]), GeometryRepository::MEDIA_TYPE);
             }
             // Served as stored, still gzip: the viewer inflates it itself, so
             // no proxy or server compression setting can change what it reads.
@@ -167,6 +171,49 @@ final class Application
         }
         if ($method === 'GET' && $path === '/api/v1/sessions') {
             Response::json(200, ['sessions' => $this->review->sessions(self::limit($request, 50, 1, 100))]);
+        }
+        if ($method === 'POST' && $path === '/api/v1/sessions/archive') {
+            if ($request->header('X-SLM-Archive-Action') !== '1'
+                || $request->header('Sec-Fetch-Site') === 'cross-site') {
+                throw new HttpError(403, 'same-origin session storage action is required');
+            }
+            $this->requireSessionDeleteToken($request);
+            $body = $request->jsonBody(2048)['value'];
+            $action = $body['action'] ?? null;
+            unset($body['action']);
+            if ($action === 'start') {
+                Response::json(200, $this->archive->start($body));
+            }
+            if (!in_array($action, ['resume', 'restore', 'cancel'], true)
+                || array_keys($body) !== ['id'] || !is_string($body['id'])) {
+                throw new HttpError(422, 'invalid session storage action');
+            }
+            Response::json(200, $this->archive->step($body['id'], $action));
+        }
+        if ($method === 'POST' && preg_match('#^/api/v1/sessions/archive/([0-9a-f]{32})\.zip$#D', $path, $matches)) {
+            // A native form submission streams to the browser's download
+            // manager. No admin token in the URL or multi-GB JavaScript Blob.
+            if ($request->header('Sec-Fetch-Site') === 'cross-site'
+                || !is_string($_POST['token'] ?? null) || !$this->config->sessionDeleteToken()
+                || !hash_equals($this->config->sessionDeleteToken(), $_POST['token'])) {
+                throw new HttpError(403, 'session export authorization is required');
+            }
+            $id = $matches[1];
+            header('Content-Type: application/zip');
+            header('Content-Disposition: attachment; filename="slm-session-' . $id . '.zip"');
+            header('Cache-Control: private, no-store');
+            header('X-Content-Type-Options: nosniff');
+            try {
+                $this->export->write($id, fopen('php://output', 'wb'));
+            } catch (\Throwable $error) {
+                error_log("SLM session export {$id} failed: " . $error->getMessage());
+                if (!headers_sent()) {
+                    header_remove('Content-Disposition');
+                    Response::json(503, ['error' => 'session export unavailable']);
+                }
+                // A failed stream must never get a valid ZIP footer.
+            }
+            exit;
         }
         if ($method === 'DELETE' && $path === '/api/v1/sessions') {
             if ($request->header('X-SLM-Session-Delete-Action') !== '1'
@@ -291,7 +338,7 @@ final class Application
             }
             $path = $this->mediaStore->absolutePath($media['path']);
             if (!is_file($path)) {
-                throw new HttpError(404, 'media object is unavailable');
+                Response::packedMedia($this->archive->packedBytes('media', $matches[1]), $media['media_type']);
             }
             Response::media($path, $media['media_type'], $media['size']);
         }
@@ -328,14 +375,14 @@ final class Application
     {
         $configured = $this->config->sessionDeleteToken();
         if ($configured === null) {
-            throw new HttpError(503, 'session deletion is not configured');
+            throw new HttpError(503, 'session storage token is not configured');
         }
         $authorization = $request->header('X-SLM-Session-Delete-Authorization');
         if (!is_string($authorization) || !str_starts_with($authorization, 'Bearer ')) {
-            throw new HttpError(401, 'session deletion authorization is required');
+            throw new HttpError(401, 'session storage authorization is required');
         }
         if (!hash_equals($configured, substr($authorization, 7))) {
-            throw new HttpError(403, 'session deletion authorization is invalid');
+            throw new HttpError(403, 'session storage authorization is invalid');
         }
     }
 
@@ -652,9 +699,26 @@ final class Application
         <article id="scan-chart-card" class="panel chart-card scan-chart-card" hidden><div class="chart-heading"><div><p class="eyebrow" data-i18n="scan_chart.eyebrow">PRINTER TIMING</p><h2 data-i18n="scan_chart.title">Time per layer</h2></div><strong id="scan-label">--</strong></div><div id="scan-legend" class="chart-legend"></div><canvas id="scan-chart" height="168" aria-label="Time per layer chart" data-i18n-aria="scan_chart.aria"></canvas><p class="chart-note" data-i18n="scan_chart.note">Measured scan: previous layer’s after-recoat photo to this layer’s after-exposure photo, live watch only. Plan: the job file. Cycle: between consecutive layers’ captures. Layers planned at 0 s (nothing to expose) are skipped; other gaps are not recorded, never zero. The axis is capped at the 98th percentile.</p></article>
       </section>
       <section class="session-maintenance" aria-label="Session storage" data-i18n-aria="delete.aria">
-        <button id="delete-session-open" class="danger-button" type="button" data-i18n="delete.open" hidden>Delete this ended test session</button>
-        <p data-i18n="delete.explainer">Deletion removes this remote copy and unshared media. It does not delete monitor data.</p>
+        <p id="storage-summary" role="status"></p>
+        <button id="archive-session-open" class="storage-button" type="button" hidden></button>
+        <button id="archive-session-download" class="storage-button" type="button" data-i18n="archive.download" hidden>Download ZIP</button>
+        <button id="archive-session-undo" class="storage-button" type="button" hidden></button>
+        <button id="delete-session-open" class="danger-button" type="button" data-i18n="delete.open" hidden>Delete session</button>
       </section>
+      <dialog id="archive-dialog" class="delete-session-dialog" aria-labelledby="archive-title">
+        <form id="archive-form" method="post" target="_blank" rel="noopener">
+          <h2 id="archive-title"></h2>
+          <strong id="archive-session-name"></strong>
+          <p id="archive-explanation"></p>
+          <label id="archive-token-label"><span data-i18n="archive.token">Private session token</span><input id="archive-token" name="token" type="password" autocomplete="off" required></label>
+          <progress id="archive-progress" aria-labelledby="archive-status" hidden></progress>
+          <p id="archive-status" role="status" aria-live="polite"></p>
+          <div class="delete-session-actions">
+            <button type="button" id="archive-close" class="storage-button"></button>
+            <button type="submit" id="archive-submit" class="storage-button"></button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="delete-session-dialog" class="delete-session-dialog">
         <form id="delete-session-form">
           <h2 data-i18n="delete.title">Delete remote session</h2>

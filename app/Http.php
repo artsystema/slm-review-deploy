@@ -191,13 +191,28 @@ final class Response
         exit;
     }
 
-    public static function media(string $path, string $mediaType, int $size): never
+    public static function packedMedia(?string $bytes, string $mediaType): never
+    {
+        if ($bytes === null) {
+            throw new HttpError(404, 'media object is unavailable');
+        }
+        self::mediaHeaders($mediaType, strlen($bytes));
+        echo $bytes;
+        exit;
+    }
+
+    private static function mediaHeaders(string $mediaType, int $size): void
     {
         http_response_code(200);
         header('Content-Type: ' . $mediaType);
         header('Content-Length: ' . (string) $size);
         header('Cache-Control: private, max-age=31536000, immutable');
         header('X-Content-Type-Options: nosniff');
+    }
+
+    public static function media(string $path, string $mediaType, int $size): never
+    {
+        self::mediaHeaders($mediaType, $size);
         readfile($path);
         exit;
     }

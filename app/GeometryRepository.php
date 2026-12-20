@@ -63,10 +63,37 @@ final class GeometryRepository
     public function link(mixed $body): string
     {
         $link = self::validateLink($body);
-        $exists = $this->database->prepare('SELECT 1 FROM geometry_objects WHERE sha256 = :sha256');
+        $this->database->beginTransaction();
+        try {
+            $result = $this->linkStored($link);
+            $this->database->commit();
+            return $result;
+        } catch (\Throwable $error) {
+            $this->database->rollBack();
+            throw $error;
+        }
+    }
+
+    private function linkStored(array $link): string
+    {
+        // Serialize with pack cleanup. A new session must acquire its own
+        // loose copy if the only remaining copy lives in another session.
+        $exists = $this->database->prepare('SELECT storage_path FROM geometry_objects WHERE sha256 = :sha256 FOR UPDATE');
         $exists->execute(['sha256' => $link['geometry_sha256']]);
-        if ($exists->fetchColumn() === false) {
+        $path = $exists->fetchColumn();
+        if (!$path) {
             return 'missing';
+        }
+        if (!is_file($this->mediaStore->absolutePath($path))) {
+            $own = $this->database->prepare(
+                "SELECT 1 FROM session_packs s JOIN session_pack_items i ON i.pack_id=s.id
+                 WHERE s.monitor_instance_id=? AND s.session_local_id=? AND i.object_key=?
+                   AND s.state IN ('cleaning','ready','restoring')"
+            );
+            $own->execute([$link['monitor_instance_id'], $link['session_local_id'], 'g' . $link['geometry_sha256']]);
+            if (!$own->fetchColumn()) {
+                return 'missing';
+            }
         }
         $newer = 'VALUES(created_epoch) >= created_epoch';
         $statement = $this->database->prepare(

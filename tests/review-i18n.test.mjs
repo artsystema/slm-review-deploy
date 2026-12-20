@@ -32,8 +32,12 @@ describe('remote review localisation', () => {
 
   it('defines both languages for every translation token rendered by PHP', () => {
     const page = readFileSync(new URL('../app/Application.php', import.meta.url), 'utf8');
-    const script = readFileSync(new URL('../public/assets/review.js', import.meta.url), 'utf8');
+    const script = ['review.js', 'session-storage.js'].map(name =>
+      readFileSync(new URL('../public/assets/' + name, import.meta.url), 'utf8')).join('\n');
     const keys = [
+      ...['start', 'resume', 'cancel', 'restore', 'download'].flatMap(action =>
+        ['archive.' + action, 'archive.' + action + '_hint']),
+      ...['copying', 'cleaning', 'restoring', 'ready'].map(state => 'archive.' + state),
       ...[...page.matchAll(/data-i18n(?:-aria|-title)?="([^"]+)"/g)].map(match => match[1]),
       ...[...script.matchAll(/\bt\('([^']+)'/g)].map(match => match[1]),
     ];

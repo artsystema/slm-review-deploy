@@ -1,4 +1,6 @@
 -- Manual recovery procedure for removing one remote-review session in phpMyAdmin.
+-- Only for loose sessions. Never use for a session in session_packs.
+-- The guarded viewer action also removes the private pack and its index.
 --
 -- The main viewer now provides the preferred guarded deletion action for a
 -- named, ended session. Use this script only when that endpoint cannot run.

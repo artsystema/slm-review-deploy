@@ -110,7 +110,7 @@ paths are examples only; substitute the cPanel account's actual home path.
    `migrations/011_layer_summary_scan_time.sql`, then
    `migrations/012_chamber_layers.sql`, then
    `migrations/013_layer_summary_curve_scale.sql`, then
-   `migrations/014_session_geometry.sql`,
+   `migrations/014_session_geometry.sql`, then `migrations/015_session_packs.sql`,
    with phpMyAdmin into the new database.
    Later migrations are required when upgrading an existing install:
    002 adds the index behind the build-ordered timeline, 003 records which
@@ -154,6 +154,10 @@ paths are examples only; substitute the cPanel account's actual home path.
    delivery from the sync agent is retried; layer ingest and the rest of the
    viewer are unaffected. It needs no backfill: a session has a preview only
    once its monitor publishes one.
+   Import 015 before deploying the session storage controls. It adds two
+   empty tables and leaves existing evidence untouched. Until it is present,
+   the session picker can still show loose sessions but storage actions are
+   unavailable. Deploying the code does not import SQL.
 
    **Deploy this service before the monitor that sends `run.mode`.** The
    validator accepts the field as optional, so a reviewer updated first is happy
@@ -267,17 +271,60 @@ previewed until it moves sideways or lifts, and a swipe the browser takes for
 a page scroll puts the selection back where it was. The printer log's stretch
 past the last camera layer has no images, so pointing there selects nothing.
 
+## Archiving an ended remote session
+
+Use **Archive session** beside **Delete session** to reduce the number of
+files on the hosting account. The session stays in the picker with its
+layers, charts, decisions and 3D view available. The site combines JPEGs
+and geometry into one private file for live reads. It keeps shared originals
+while another session references them. MySQL still serves the metadata.
+The main saving is the file count. JPEG and gzip data already use compression.
+
+1. Import migration 015 and configure the private `session_delete_token`
+   described below. Back up the database and media together. Start with a
+   small ended session after its sync backlog has drained. Check that the
+   host has space for another copy of the session media and a free file slot.
+2. Select **Archive session**, confirm the session and enter the private
+   token. The browser runs short batches. **Pause after this batch** or
+   closing the tab leaves a checkpoint. Return to the session and choose
+   **Resume**. **Discard partial copy** is available until cleanup begins.
+   The site verifies the copy before removing any individual files.
+3. Check the removed-file count, open several layers and check cPanel's file
+   usage. One new file replaces the removed files. Shared files and any
+   media delivered after the snapshot can remain separate.
+4. **Download ZIP** streams the current published session to your device.
+   The export includes session facts, raw publication manifests, images,
+   review history, chamber summaries and available job geometry. It creates
+   no permanent ZIP on the host. Test the ZIP locally before relying on it.
+   A timeout requires restarting the download. Keep exports private.
+5. **Restore files** recreates the separate files from the online copy.
+   Check file and disk quotas first. Opening layers needs no restore.
+   You can resume a failed restore. The site retires the packed file only
+   after the original objects verify. A downloaded ZIP cannot be imported
+   back into a deleted session through this interface.
+
+Keep the private storage directory and MySQL backup in sync. A
+`session-<id>.bin` file needs the offsets in `session_pack_items`.
+Never remove a pack manually while its row exists. Restore files before
+rolling back to software that cannot read packed media.
+
+For a local lifecycle test, enable PDO SQLite and ZipArchive in the PHP CLI
+and run `php tests/session-archive.test.php`. The test uses synthetic objects,
+checks a ZIP64 export and omits MySQL row locks. Production uses PDO MySQL
+and 64-bit PHP with `fsync`. It requires no ZIP extension or cron job.
+
 ## Deleting an ended remote session
 
-The bottom of the main viewer offers **Delete this ended test session** for a
+The bottom of the main viewer offers **Delete session** for a
 named session with a delivered end marker. This works for older ended sessions
 as well as new ones after deployment; there is no new per-session metadata to
 retrofit. It removes only the remote review copy, its review events, its 3D preview
 link, and media and geometry objects that no other publication or session
-uses. Local monitor layers, outbox bundles,
+uses. A packed session requires the matching archive ID and a finished
+operation. Deleting it also removes its packed file. Local monitor layers, outbox bundles,
 and the sync ledger are unchanged.
 
-Deletion is disabled until private `config.php` defines a separate random
+Storage operations are disabled until private `config.php` defines a separate random
 secret of at least 32 characters:
 
 ```php

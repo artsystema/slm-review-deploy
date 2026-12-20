@@ -73,7 +73,8 @@ import {
 // and centring, and the pan and touch-hint keys: review-3d.js and
 // review-i18n.js moved to -4; review-core.js did not change.
 } from './review-core.js?v=20261209';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261220';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261220-2';
+import { sessionStorageControls } from './session-storage.js?v=20261220';
 import { createModelView, estimatedSupports } from './review-3d.js?v=20261216';
 import { createDecisionPanel } from './decision-panel.js?v=20261206';
 
@@ -200,13 +201,14 @@ const chamberEnlarge = el('chamber-lightbox-open');
 const chamberClose = el('chamber-lightbox-close');
 const chamberBackdrop = el('chamber-lightbox-backdrop');
 const deleteSessionOpen = el('delete-session-open');
-const deleteSessionDialog = el('delete-session-dialog');
-const deleteSessionForm = el('delete-session-form');
-const deleteSessionConfirmation = el('delete-session-confirmation');
-const deleteSessionToken = el('delete-session-token');
+const deleteSessionDialog = /** @type {HTMLDialogElement} */ (el('delete-session-dialog'));
+const deleteSessionForm = /** @type {HTMLFormElement} */ (el('delete-session-form'));
+const deleteSessionConfirmation = /** @type {HTMLInputElement} */ (el('delete-session-confirmation'));
+const deleteSessionToken = /** @type {HTMLInputElement} */ (el('delete-session-token'));
 const deleteSessionStatus = el('delete-session-status');
 const chamberPlayerUrl = chamberPlayer?.dataset.streamUrl || '';
 const basePath = window.location.pathname.replace(/\/$/, '');
+const storage = sessionStorageControls({ api, basePath, t, refresh: () => loadSessions(true) });
 let chamberAccessRequest = null;
 let chamberRetryTimer = null;
 let chamberWatchdog = null;
@@ -600,7 +602,7 @@ function cssColor(name) {
 async function api(path, options = {}) {
   const response = await fetch(`${basePath}${path}`, {
     ...options,
-    headers: { Accept: 'application/json', ...(options.headers || {}) },
+    headers: { Accept: 'application/json', ...options.headers },
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -1056,6 +1058,7 @@ function selectSessionFromHash(parameters) {
   });
   if (!option || select.value === option.value) return Boolean(option);
   select.value = option.value;
+  updateSessionControls();
   return true;
 }
 
@@ -1122,22 +1125,24 @@ function renderSessionOptions(preserve = false) {
   select.replaceChildren();
   if (!state.sessions.length) {
     select.append(new Option(t('session.empty'), ''));
-    updateDeleteControl();
+    updateSessionControls();
     setNotice(t('notice.empty'));
     return true;
   }
   for (const session of state.sessions) {
     const value = JSON.stringify({ monitor: session.monitor_instance_id, session: session.session_local_id });
     const title = session.session_name || t('session.unassigned');
-    const status = session.session_state === 'ended' ? ` / ${t('session.ended')}` : '';
+    const label = session.archive ? t(`archive.${session.archive.state}`)
+      : session.session_state === 'ended' ? t('session.ended') : '';
+    const status = label ? ' / ' + label : '';
     select.append(new Option(`${title} / ${t('session.layers', { count: session.layer_count })}${status}`, value));
   }
   if (preserve && [...select.options].some(option => option.value === previous)) {
     select.value = previous;
-    updateDeleteControl();
+    updateSessionControls();
     return true;
   }
-  updateDeleteControl();
+  updateSessionControls();
   return false;
 }
 
@@ -1158,20 +1163,25 @@ function currentSessionRecord() {
   )) || null;
 }
 
-function updateDeleteControl() {
+function updateSessionControls() {
   const session = currentSessionRecord();
-  deleteSessionOpen.hidden = !(session && session.session_local_id !== null
+  const eligible = session && !session.storage_unavailable && session.session_local_id !== null
     && typeof session.session_name === 'string' && session.session_name
-    && session.session_state === 'ended');
+    && session.session_state === 'ended';
+  deleteSessionOpen.hidden = !eligible || (session.archive && session.archive.state !== 'ready');
+  storage.render(eligible ? session : null);
 }
 
+let deletionTarget = null;
 function openSessionDeletion() {
   const session = currentSessionRecord();
   if (!session || session.session_local_id === null || !session.session_name || session.session_state !== 'ended') return;
+  // A session poll must never change what the operator confirmed.
+  deletionTarget = session;
   deleteSessionConfirmation.value = '';
   deleteSessionToken.value = '';
   deleteSessionStatus.textContent = '';
-  el('delete-session-description').textContent = t('delete.description', {
+  el('delete-session-description').textContent = t(session.archive ? 'delete.archived' : 'delete.description', {
     name: session.session_name || t('session.unassigned'), count: session.layer_count,
   });
   deleteSessionDialog.showModal();
@@ -1180,7 +1190,7 @@ function openSessionDeletion() {
 
 async function deleteCurrentSession(event) {
   event.preventDefault();
-  const session = currentSessionRecord();
+  const session = deletionTarget;
   if (!session || session.session_local_id === null || !session.session_name || session.session_state !== 'ended') {
     deleteSessionStatus.textContent = t('delete.ended_only');
     return;
@@ -1201,6 +1211,7 @@ async function deleteCurrentSession(event) {
         'X-SLM-Session-Delete-Authorization': `Bearer ${deleteSessionToken.value}`,
       },
       body: JSON.stringify({
+        ...(session.archive ? { expected_archive_id: session.archive.id } : {}),
         expected_layer_count: Number(session.layer_count),
         expected_session_name: session.session_name,
         monitor_instance_id: session.monitor_instance_id,
@@ -4385,12 +4396,16 @@ document.addEventListener('pointerdown', event => {
 });
 
 select.addEventListener('change', () => {
-  updateDeleteControl();
+  updateSessionControls();
   writeHash();
   loadLayers().then(() => schedulePoll(POLL_MIN_MS)).catch(error => setNotice(error.message, true));
 });
 deleteSessionOpen.addEventListener('click', openSessionDeletion);
-el('delete-session-cancel').addEventListener('click', () => { deleteSessionToken.value = ''; deleteSessionDialog.close(); });
+el('delete-session-cancel').addEventListener('click', () => deleteSessionDialog.close());
+deleteSessionDialog.addEventListener('close', () => {
+  deleteSessionToken.value = '';
+  deletionTarget = null;
+});
 deleteSessionForm.addEventListener('submit', deleteCurrentSession);
 followToggle.addEventListener('click', () => setFollow(!state.follow));
 fillToggle.addEventListener('click', () => setFill(!state.fill));

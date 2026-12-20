@@ -130,6 +130,9 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
   let sessionStatus = null;
   let suppliedBuild = null;
   let polledLayers = [];
+  let archive = null;
+  const storageRequests = [];
+  const archiveId = 'a'.repeat(32);
   const chamberQueries = [];
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -139,11 +142,36 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       return;
     }
     if (url.pathname === '/api/v1/sessions') {
-      json(response, { sessions: [{ monitor_instance_id: monitor, session_local_id: 4, session_name: 'Fixture build', session_state: 'ended', layer_count: layers.length }] });
+      json(response, { sessions: [{ monitor_instance_id: monitor, session_local_id: 4, session_name: 'Fixture build', session_state: 'ended', layer_count: layers.length, archive }] });
+      return;
+    }
+    if (url.pathname === '/api/v1/sessions/archive' && request.method === 'POST') {
+      if (request.headers['x-slm-session-delete-authorization'] !== 'Bearer fixture key'
+          || request.headers['x-slm-archive-action'] !== '1') {
+        response.statusCode = 403;
+        json(response, { error: 'Invalid session token' });
+        return;
+      }
+      let body = '';
+      request.on('data', chunk => { body += chunk; });
+      request.on('end', () => {
+        const data = JSON.parse(body);
+        storageRequests.push(data);
+        if (data.action === 'restore') archive = null;
+        else if (data.action === 'start') archive = { id: archiveId, state: 'copying', total: 11, done: 0 };
+        else if (archive.state === 'copying') archive = { ...archive, state: 'cleaning', done: 0 };
+        else archive = { ...archive, state: 'ready', done: 11, bytes: 1572864, removed: 10 };
+        json(response, archive || { state: 'loose' });
+      });
+      return;
+    }
+    if (url.pathname === '/api/v1/sessions/archive/' + archiveId + '.zip' && request.method === 'POST') {
+      response.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="fixture.zip"' });
+      response.end('fixture');
       return;
     }
     if (url.pathname === '/api/v1/layers/index') {
-      json(response, { session: sessionStatus, layers: suppliedLayers.map(({ media, run, monitor_software_version, ...rest }) => ({ ...rest, analysis: { status: rest.analysis.status, severity: rest.analysis.severity, deficit_area_frac: rest.analysis.deficit_area_frac, renewal_unrenewed_frac: rest.analysis.renewal_unrenewed_frac, dark_curve: rest.analysis.dark_curve, scan: rest.analysis.scan } })), truncated: false, latest_id: suppliedLayers.length, build: suppliedBuild });
+      json(response, { session: sessionStatus, layers: suppliedLayers.map(({ media: _media, run: _run, monitor_software_version: _version, ...rest }) => ({ ...rest, analysis: { status: rest.analysis.status, severity: rest.analysis.severity, deficit_area_frac: rest.analysis.deficit_area_frac, renewal_unrenewed_frac: rest.analysis.renewal_unrenewed_frac, dark_curve: rest.analysis.dark_curve, scan: rest.analysis.scan } })), truncated: false, latest_id: suppliedLayers.length, build: suppliedBuild });
       return;
     }
     if (url.pathname === '/api/v1/geometry') {
@@ -216,6 +244,38 @@ test('selected-layer stats are tiles and the build charts line up with labelled 
       await page.locator('#delete-session-open').click();
       assert.match(await page.locator('#delete-session-description').textContent(), /Fixture build/);
       await page.locator('#delete-session-cancel').click();
+      if (width === 1600) {
+        const submitStorage = async (button, key = 'fixture key') => {
+          await page.locator(button).click();
+          await page.locator('#archive-token').fill(key);
+          await page.locator('#archive-submit').click();
+        };
+        await submitStorage('#archive-session-open', 'wrong');
+        await page.locator('#archive-status[data-error=true]', { hasText: 'Invalid session token' }).waitFor();
+        assert.equal(await page.locator('#archive-token').isVisible(), false);
+        assert.equal(await page.locator('#archive-token').inputValue(), '');
+        await page.locator('#archive-close').click();
+        await submitStorage('#archive-session-open');
+        await page.locator('#archive-session-download').waitFor();
+        await page.locator('#archive-close').click();
+        assert.deepEqual(storageRequests, [
+          { action: 'start', monitor_instance_id: monitor, session_local_id: 4, expected_session_name: 'Fixture build', expected_layer_count: 600 },
+          { action: 'resume', id: archiveId }, { action: 'resume', id: archiveId },
+        ]);
+        assert.match(await page.locator('#storage-summary').textContent(), /1.5 MiB.*10 loose files removed/);
+        assert.match(await page.locator('#session-select option:checked').textContent(), /Archived/);
+        const download = page.context().waitForEvent('request', request => request.url().endsWith('.zip'));
+        await submitStorage('#archive-session-download');
+        const post = await download;
+        assert.equal(post.method(), 'POST');
+        assert.equal(new URLSearchParams(post.postData()).get('token'), 'fixture key');
+        assert.equal(await page.locator('#archive-token').inputValue(), '');
+        await submitStorage('#archive-session-undo');
+        await page.locator('#archive-session-open').waitFor();
+        await page.locator('#archive-close').click();
+        assert.deepEqual(storageRequests.at(-1), { action: 'restore', id: archiveId });
+        assert.equal(await page.locator('#archive-session-download').isVisible(), false);
+      }
       assert.deepEqual((await page.locator('#layer-facts dt').allTextContents()).slice(0, 3), ['Captured', 'Scan time', 'Status']);
       assert.equal(await page.locator('#layer-summary').count(), 0);
       assert.equal(await page.locator('#layer-stats').evaluate(node => getComputedStyle(node).borderRadius), '7px');

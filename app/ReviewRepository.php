@@ -33,11 +33,31 @@ final class ReviewRepository
     /** @return list<array<string, mixed>> */
     public function sessions(int $limit): array
     {
+        try {
+            return $this->sessionRows($limit, true);
+        } catch (\PDOException $error) {
+            if ($error->getCode() !== '42S02' || !str_contains($error->getMessage(), 'session_packs')) {
+                throw $error;
+            }
+            // Keep viewing loose sessions during a code-first cPanel upgrade.
+            // Storage mutations still require migration 015.
+            error_log('SLM remote review storage disabled until migration 015 is imported');
+            return $this->sessionRows($limit, false);
+        }
+    }
+
+    private function sessionRows(int $limit, bool $withStorage): array
+    {
+        $fields = $withStorage ? 'sp.id AS pack_id, sp.state AS pack_state,
+                    sp.total, sp.done, sp.removed, sp.bytes_written,' : '';
+        $join = $withStorage ? 'LEFT JOIN session_packs AS sp
+               ON sp.monitor_instance_id = grouped.monitor_instance_id
+              AND sp.session_local_id = grouped.session_local_id' : '';
         $statement = $this->database->prepare(
             'SELECT grouped.monitor_instance_id, grouped.session_local_id,
                     latest.session_name,
                     CASE WHEN ended.ended_at IS NOT NULL THEN \'ended\' ELSE latest.session_state END AS session_state,
-                    ended.ended_at,
+                    ended.ended_at, ' . $fields . '
                     grouped.first_captured_at, grouped.last_captured_at,
                     grouped.layer_count, grouped.latest_publication_id, grouped.completed_count
              FROM (
@@ -55,12 +75,24 @@ final class ReviewRepository
              LEFT JOIN session_ends AS ended
                ON ended.monitor_instance_id = grouped.monitor_instance_id
               AND ended.session_local_id = grouped.session_local_id
+             ' . $join . '
              ORDER BY grouped.last_captured_at DESC
              LIMIT :limit'
         );
         $statement->bindValue('limit', $limit, PDO::PARAM_INT);
         $statement->execute();
-        return $statement->fetchAll();
+        if (!$withStorage) {
+            return array_map(static fn ($row) => $row + ['storage_unavailable' => true], $statement->fetchAll());
+        }
+        return array_map(static function (array $row): array {
+            $row['archive'] = $row['pack_id'] === null ? null : SessionArchive::progress([
+                'id' => $row['pack_id'], 'state' => $row['pack_state'],
+                'total' => $row['total'], 'done' => $row['done'],
+                'removed' => $row['removed'], 'bytes_written' => $row['bytes_written'],
+            ]);
+            unset($row['pack_id'], $row['pack_state'], $row['total'], $row['done'], $row['removed'], $row['bytes_written']);
+            return $row;
+        }, $statement->fetchAll());
     }
 
     /** @return array{state: string, ended_at: string|null} */
