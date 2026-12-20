@@ -486,21 +486,27 @@ final class Application
     <main class="review-shell">
       <section class="selected-grid" aria-label="Live chamber and selected layer" data-i18n-aria="selected.aria">
         <article id="model-card" class="panel model-card">
-          <div id="model-heading" class="model-heading">
-            <div class="model-title"><h2 data-i18n="model.title">3D preview</h2><span id="model-label" class="chamber-meta">not available</span></div>
-          </div>
-          <div id="model-stage" class="model-stage" data-state="absent" aria-describedby="model-caption">
+          <h2 id="model-title" class="sr-only" data-i18n="model.title">3D preview</h2>
+          <div id="model-stage" class="model-stage" data-state="absent" role="group" aria-labelledby="model-title" aria-describedby="model-caption">
+            <div id="model-heading" class="model-heading"><span id="model-label">not available</span></div>
             <p id="model-empty" class="model-empty">The parts from the printer’s job file will appear here, cut at the selected layer and shaded by each layer’s result. Their geometry is not published to this site yet.</p>
-            <div id="model-legend" class="model-legend" hidden></div>
-            <div id="model-controls" class="model-controls" hidden>
-              <button type="button" id="model-supports" aria-pressed="false" data-i18n="model.supports" hidden>Supports</button>
+            <div id="model-controls" class="stage-controls model-controls" role="group" aria-label="View controls" data-i18n-aria="view.controls" hidden>
+              <button type="button" id="model-supports" aria-pressed="false" data-i18n="model.support" hidden>Support</button>
               <button type="button" id="model-pan" aria-pressed="false" aria-label="Pan: a drag moves the view" title="Pan: a drag moves the view" data-i18n-aria="model.pan" data-i18n-title="model.pan"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 .8 5.4 3.4h1.9v3.9H3.4V5.4L.8 8l2.6 2.6V8.7h3.9v3.9H5.4L8 15.2l2.6-2.6H8.7V8.7h3.9v1.9L15.2 8l-2.6-2.6v1.9H8.7V3.4h1.9z"/></svg></button>
-              <button type="button" id="model-zoom-in" aria-label="Zoom in" data-i18n-aria="model.zoom_in">+</button>
-              <button type="button" id="model-zoom-out" aria-label="Zoom out" data-i18n-aria="model.zoom_out">−</button>
-              <button type="button" id="model-reset" aria-label="Reset view" data-i18n-aria="model.reset">⟲</button>
+              <span class="stage-controls-divider" aria-hidden="true"></span>
+              <button type="button" id="model-zoom-out" aria-label="Zoom out" data-i18n-aria="model.zoom_out" data-i18n-title="model.zoom_out">&minus;</button>
+              <button type="button" id="model-reset" aria-label="Reset view" data-i18n-aria="model.reset" data-i18n-title="model.reset">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3v4h4M2 7a6 6 0 1 1 1.5 5"/></svg>
+              </button>
+              <button type="button" id="model-zoom-in" aria-label="Zoom in" data-i18n-aria="model.zoom_in" data-i18n-title="model.zoom_in">+</button>
+              <span class="stage-controls-divider" aria-hidden="true"></span>
+              <button type="button" id="model-help" aria-controls="model-hint" aria-expanded="false" aria-label="3D controls help" data-i18n-aria="model.help" data-i18n-title="model.help">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M6 6a2 2 0 1 1 3 1.73C8.3 8.1 8 8.5 8 9.3M8 11.6v.1"/></svg>
+              </button>
             </div>
             <p id="model-hint" class="model-hint" hidden></p>
           </div>
+          <div id="model-legend" class="model-legend" hidden></div>
           <p id="model-caption" class="sr-only" hidden></p>
         </article>
         <div id="chamber-lightbox-backdrop" class="chamber-lightbox-backdrop" hidden></div>

@@ -17,8 +17,8 @@ a viewer squeezed by that minimum shrinks its stage in proportion rather than
 letterbox. The notice sits directly below the viewer. The side column holds the
 **3D preview** card and the selected-layer card, whose left part is the always-visible **Live
 chamber** camera, flush with the card's edges and as tall as the card, with
-the layer's verdict on its right. The 3D stage has a 4:3 aspect ratio and sits
-flush with the card under a compact heading. Where the side
+the layer's verdict on its right. The 3D stage fills the space above the
+selected layer and uses a 4:3 aspect ratio on phones. Where the side
 column is too narrow for the verdict and the camera side by side (under
 `--side-stack-below`, 576 px -- it depends on the screen's height as well as
 its width, so `review.js` measures it), the selected-layer card spans the page
@@ -740,10 +740,11 @@ job file describes them, cut at the selected layer's height and shaded by what
 the monitor reported for every layer below it. It is labelled experimental.
 Its description -- the job's plan, not the part as built; the camera's layer
 taken as the job's; how far it was simplified -- is not printed on the card:
-it is the heading's hover title and is read out with the stage. Over the
-stage, the colour key is a column in the top-left corner, the Supports, pan,
-zoom and reset buttons top right, and how to work the view bottom right (a touch screen
-gets its own wording).
+hover over the layer and height at bottom left to read it. Screen readers
+announce it with the stage. The colour key sits at top left and moves below
+the canvas on narrow cards. The top-right toolbar uses the frame viewer's button sizes
+and zoom order. Select **?** for mouse or touch instructions. Select it again
+or press Escape to dismiss them.
 
 Where it comes from. While a session watches an FTP job folder, the monitor
 reads the loaded job's `Parts_Supports_3mf/` folder on the printer
@@ -760,7 +761,7 @@ vertex and index arrays, gzipped, about a megabyte for a large part.
 What it shows:
 
 - **Cut height** is the top of the selected layer from the job's own `<Z>`
-  table, not layer × thickness. The heading shows it (`layer 2056 · z 82.24
+  table, not layer × thickness. The lower-left label shows it (`layer 2056 · z 82.24
   mm`). The camera's layer number is taken as the job's layer number, as the
   ETA already assumes; the description says so.
 - **Below the cut**, each band is the worst result published for the layers it
@@ -772,10 +773,11 @@ What it shows:
 - **The cut face** is the selected layer's cross-section, filled in that
   layer's own colour (the selection colour for a normal layer).
 - **Above the cut** is a faint ghost: what is still to be printed.
-- **Supports** toggles published support meshes. They start hidden and use
+- **Support** toggles published support meshes. They start hidden and use
   a separate colour below the cut and a faint ghost above it.
-- **Est. supports** appears instead when a parts-only job has raised meshes
-  and a usable layer thickness. The viewer projects each mesh onto the plate
+- For a parts-only job with raised meshes and a usable layer thickness,
+  **Support** toggles a projection labelled **Estimated supports** in the
+  legend. The viewer projects each mesh onto the plate
   and extrudes its footprint up to that mesh's lowest point. The translucent
   hatching rises with the selected layer, with a faint ghost above the cut.
   It starts visible and can be switched off. This estimate can miss fine gaps,

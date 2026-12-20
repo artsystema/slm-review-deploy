@@ -282,8 +282,7 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     assert.ok(Math.abs(acrossOff) < 0.03 && Math.abs(downOff) < 0.03, `parts centred: ${JSON.stringify(centred)}`);
     // The top of layer 2354: its bottom at 94.12 mm plus one 0.04 mm layer.
     assert.equal(await page.locator('#model-label').textContent(), 'layer 2354 · z 94.16 mm');
-    // The description is not on the card: it is read out with the stage and
-    // is the heading's hover title. How to work the view is a corner of it.
+    // The job description remains accessible even without a title bar.
     const caption = await page.locator('#model-caption').textContent();
     assert.match(caption, /^Job fixture-job: experimental preview of planned parts and available supports/);
     assert.match(caption, / 432 triangles\./);
@@ -293,10 +292,19 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     assert.equal(await page.locator('#model-heading').getAttribute('title'), caption);
     assert.equal(await page.locator('#model-stage').getAttribute('aria-describedby'), 'model-caption');
     const stageBox = await page.locator('#model-stage').boundingBox();
-    const hintBox = await page.locator('#model-hint').boundingBox();
+    const labelBox = await page.locator('#model-label').boundingBox();
     const legendBox = await page.locator('#model-legend').boundingBox();
-    assert.equal(await page.locator('#model-hint').textContent(), 'Drag to turn; right-drag or Shift + drag to pan; Ctrl + wheel to zoom; double-click to reset.');
-    assert.ok(hintBox.x + hintBox.width > stageBox.x + stageBox.width - 12 && hintBox.y + hintBox.height > stageBox.y + stageBox.height - 12, 'the hint sits in the stage’s bottom-right corner');
+    assert.ok(labelBox.x < stageBox.x + 20 && labelBox.y + labelBox.height > stageBox.y + stageBox.height - 18, 'layer and height sit at bottom left');
+    const hint = page.locator('#model-hint');
+    const help = page.getByRole('button', { name: '3D controls help' });
+    assert.equal(await hint.isVisible(), false);
+    await help.press('Enter');
+    assert.equal(await help.getAttribute('aria-expanded'), 'true');
+    assert.equal(await hint.isVisible(), true);
+    assert.match(await hint.textContent(), /Ctrl \+ wheel/);
+    await page.keyboard.press('Escape');
+    assert.equal(await help.getAttribute('aria-expanded'), 'false');
+    assert.equal(await hint.isVisible(), false);
     assert.ok(legendBox.x < stageBox.x + 12 && legendBox.y < stageBox.y + 12, 'the colour key sits in the stage’s top-left corner');
     const swatches = await page.locator('#model-legend span').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().x));
     assert.ok(swatches.every(x => Math.abs(x - swatches[0]) < 1), 'the colour key is one column');
@@ -305,8 +313,13 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     ]);
     assert.equal(await page.locator('#model-controls').isVisible(), true);
     assert.deepEqual(await page.locator('#model-controls button').evaluateAll(nodes => nodes.map(node => node.id)),
-      ['model-supports', 'model-pan', 'model-zoom-in', 'model-zoom-out', 'model-reset']);
-    const toggle = page.getByRole('button', { name: 'Supports', exact: true });
+      ['model-supports', 'model-pan', 'model-zoom-out', 'model-reset', 'model-zoom-in', 'model-help']);
+    const buttonStyle = node => {
+      const { minWidth, height, fontSize, borderRadius, padding } = getComputedStyle(node);
+      return { minWidth, height, fontSize, borderRadius, padding };
+    };
+    assert.deepEqual(await page.locator('#model-zoom-in').evaluate(buttonStyle), await page.locator('#zoom-in').evaluate(buttonStyle));
+    const toggle = page.getByRole('button', { name: 'Support', exact: true });
     const hiddenSupports = await canvasImage(page);
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
     await toggle.click();
@@ -319,7 +332,9 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     assert.equal(await page.locator('#model-pan').getAttribute('aria-label'), 'Pan: a drag moves the view');
     // The top-left preview begins level with the frame viewer beside it.
     const card = await page.locator('#model-card').boundingBox();
-    assert.ok(Math.abs(stageBox.width / stageBox.height - 4 / 3) < 0.01, 'the desktop stage is 4:3');
+    const details = await page.locator('.evidence-card').boundingBox();
+    assert.ok(Math.abs(details.y - card.y - card.height - 10) < 1, 'only the grid gap remains above the chamber');
+    assert.ok(Math.abs(stageBox.height - card.height + 2) < 1, 'the stage fills the full height inside the border');
     assert.ok(Math.abs(stageBox.x - card.x - 1) < 1 && Math.abs(stageBox.width - card.width + 2) < 1, 'the stage is flush with the card');
     const viewer = await page.locator('.viewer-card').boundingBox();
     assert.ok(card.x < viewer.x && Math.abs(card.y - viewer.y) < 2 && card.width > 450, '3D card leads the side column beside the viewer');
@@ -523,7 +538,18 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     await phone.locator('#model-stage[data-state="ready"]').waitFor();
     const phoneStage = await phone.locator('#model-stage').boundingBox();
     assert.ok(Math.abs(phoneStage.width / phoneStage.height - 4 / 3) < 0.01, 'the phone stage is 4:3');
-    assert.equal(await phone.locator('#model-hint').textContent(), 'Swipe sideways to turn; pinch to zoom; the pan button moves the view with a finger.');
+    await phone.locator('#model-help').tap();
+    assert.equal(await phone.locator('#model-hint').isVisible(), true);
+    assert.match(await phone.locator('#model-hint').textContent(), /pinch to zoom/i);
+    await phone.locator('#model-help').tap();
+    assert.equal(await phone.locator('#model-hint').isVisible(), false);
+    await phone.locator('#language-select').selectOption('uk');
+    await phone.setViewportSize({ width: 320, height: 700 });
+    const smallStage = await phone.locator('#model-stage').boundingBox();
+    const toolbar = await phone.locator('#model-controls').boundingBox();
+    const key = await phone.locator('#model-legend').boundingBox();
+    assert.ok(toolbar.x >= smallStage.x && toolbar.x + toolbar.width <= smallStage.x + smallStage.width, 'the Ukrainian toolbar fits on a small phone');
+    assert.ok(key.y >= smallStage.y + smallStage.height - 1, 'the key sits below the model on a small phone');
     await phone.close();
 
     geometryFile = partsOnly;
@@ -532,7 +558,7 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     await legacy.route('https://live.example.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '' }));
     await legacy.goto(`http://127.0.0.1:${server.address().port}/`);
     await legacy.locator('#model-stage[data-state="ready"]').waitFor();
-    assert.equal(await legacy.getByRole('button', { name: 'Supports', exact: true }).count(), 0);
+    assert.equal(await legacy.getByRole('button', { name: 'Support', exact: true }).count(), 0);
     assert.match(await legacy.locator('#model-caption').textContent(), /Support geometry is unavailable/);
     assert.equal(await legacy.locator('#model-supports').isVisible(), false, 'both parts touch the plate');
     await legacy.close();
@@ -540,15 +566,16 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     geometryFile = withHeader(raised);
     geometrySha = createHash('sha256').update(geometryFile).digest('hex');
     // Only the estimate can change before the first part starts at 12 mm.
-    const preview = await browser.newPage({ viewport: { width: 1400, height: 1000 }, reducedMotion: 'reduce' });
+    const preview = await browser.newPage({ viewport: { width: 1680, height: 1050 }, reducedMotion: 'reduce', colorScheme: 'dark' });
     await preview.route('https://live.example.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '' }));
     [10, 150, 300].forEach((index, i) => { layers[i].index = index; });
     await preview.goto(`http://127.0.0.1:${server.address().port}/`);
     await preview.locator('#model-stage[data-state="ready"]').waitFor();
-    const estimate = preview.getByRole('button', { name: 'Est. supports', exact: true });
+    const estimate = preview.getByRole('button', { name: 'Support', exact: true });
     assert.equal(await estimate.getAttribute('aria-pressed'), 'true');
     assert.match(await preview.locator('#model-caption').textContent(), /Estimated supports project/);
-    assert.equal(await preview.locator('#model-legend span').last().textContent(), 'Est. supports');
+    assert.equal(await preview.locator('#model-legend span').last().textContent(), 'Estimated supports');
+    assert.match(await estimate.getAttribute('title'), /Estimated supports/);
     await preview.keyboard.press('Home');
     await preview.locator('#model-label', { hasText: 'layer 10 · z 0.40 mm' }).waitFor();
     await estimate.click();
@@ -573,7 +600,7 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
     await estimate.click();
     await until(() => canvasImage(preview), image => image === bare, 'hiding estimates restores the parts alone');
     await preview.locator('#language-select').selectOption('uk');
-    assert.equal(await preview.locator('#model-supports').textContent(), 'Умовні опори');
+    assert.equal(await preview.locator('#model-supports').textContent(), 'Підтримки');
     await preview.close();
 
     // Before the monitor has published geometry the card says so, and does not

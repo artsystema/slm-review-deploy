@@ -73,7 +73,7 @@ import {
 // and centring, and the pan and touch-hint keys: review-3d.js and
 // review-i18n.js moved to -4; review-core.js did not change.
 } from './review-core.js?v=20261209';
-import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261216';
+import { localeFor, normalizeLanguage, translate } from './review-i18n.js?v=20261220';
 import { createModelView, estimatedSupports } from './review-3d.js?v=20261216';
 import { createDecisionPanel } from './decision-panel.js?v=20261206';
 
@@ -149,7 +149,7 @@ const state = {
 // between raw and analysis, watching that same spot.
 const view = { scale: 1, x: 0, y: 0 };
 
-const el = id => document.querySelector(`#${id}`);
+const el = id => document.getElementById(id);
 const select = el('session-select');
 const notice = el('notice');
 const filmstrip = el('filmstrip');
@@ -4144,6 +4144,7 @@ const modelEmpty = el('model-empty');
 const modelCaption = el('model-caption');
 const modelLegend = el('model-legend');
 const modelHint = el('model-hint');
+const modelHelp = el('model-help');
 const modelHeading = el('model-heading');
 const modelControls = el('model-controls');
 const modelPan = el('model-pan');
@@ -4300,13 +4301,14 @@ function renderModel() {
   modelStage.dataset.state = model.status;
   modelControls.hidden = !ready;
   modelSupports.hidden = !hasSupports;
-  modelSupports.textContent = t(supportLabel);
-  modelSupports.title = model.estimated ? t('model.estimate_hint') : '';
+  modelSupports.title = model.estimated ? t('model.estimate_hint') : t('model.supports');
   modelSupports.setAttribute('aria-pressed', String(hasSupports && model.showSupports));
   modelLegend.hidden = !ready;
   modelCaption.hidden = !ready;
-  modelHint.hidden = !ready;
-  if (!ready) modelHeading.title = '';
+  if (!ready) {
+    setModelHelp(false);
+    modelHeading.title = '';
+  }
   const messages = {
     absent: t('model.empty'),
     loading: t('model.loading'),
@@ -4349,6 +4351,16 @@ function renderModel() {
   }));
 }
 
+function setModelHelp(open) {
+  modelHint.hidden = !open;
+  modelHelp.setAttribute('aria-expanded', String(open));
+}
+
+modelHelp.addEventListener('click', () => setModelHelp(modelHint.hidden));
+modelHelp.addEventListener('blur', () => setModelHelp(false));
+modelHelp.addEventListener('keydown', event => {
+  if (event.key === 'Escape') setModelHelp(false);
+});
 el('model-zoom-in').addEventListener('click', () => model.view?.zoomBy(1.25));
 el('model-zoom-out').addEventListener('click', () => model.view?.zoomBy(1 / 1.25));
 el('model-reset').addEventListener('click', () => model.view?.resetView());

@@ -80,6 +80,7 @@ test('chamber and build rail layouts work across widths; chamber access follows 
       assert.equal(await panel.evaluate((node) => getComputedStyle(node).borderTopWidth), '0px', 'no frame of its own');
       if (width > 760) {
         assert.ok(modelBox.x < viewerBox.x && Math.abs(modelBox.y - viewerBox.y) < 2, '3D preview and viewer start level, side by side');
+        assert.ok(Math.abs(detailsBox.y - modelBox.y - modelBox.height - 10) < 1, `3D preview fills the space above the chamber at ${width} px`);
         const verdictBox = await page.locator('.evidence-main').boundingBox();
         assert.ok(verdictBox.x >= chamberBox.x + chamberBox.width - 1 && Math.abs(verdictBox.y - chamberBox.y) < 1.5, 'the verdict beside the camera, on its right');
         assert.ok(Math.abs((chamberBox.y + chamberBox.height) - (detailsBox.y + detailsBox.height - 1)) < 1.5, 'the camera runs the card’s full height');
@@ -97,7 +98,6 @@ test('chamber and build rail layouts work across widths; chamber access follows 
           // Narrower, the layer card spans both columns below the previews.
           assert.ok(detailsBox.y > viewerBox.y + viewerBox.height, 'layer card under the viewer');
           assert.ok(Math.abs(detailsBox.width - (viewerBox.x + viewerBox.width - modelBox.x)) < 2, 'layer card spans both columns');
-          assert.ok(detailsBox.y >= modelBox.y + modelBox.height, 'layer card clears the 4:3 model card');
           assert.ok(stageBox.width <= stageBox.height * 4 / 3 + 2, 'a narrowed stage keeps its shape rather than letterbox');
         }
       } else {
