@@ -319,6 +319,20 @@ test('the 3D card draws the job cut at the selected layer and coloured by result
       return { minWidth, height, fontSize, borderRadius, padding };
     };
     assert.deepEqual(await page.locator('#model-zoom-in').evaluate(buttonStyle), await page.locator('#zoom-in').evaluate(buttonStyle));
+    const bars = await page.evaluate(() => {
+      // This geometry fixture has no frames. Populate the real selector for
+      // the measurement and leave it empty for subsequent timeline tests.
+      const tabs = document.querySelector('#evidence-selector');
+      const tab = document.createElement('button');
+      tab.textContent = 'Analysis';
+      tabs.append(tab);
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const result = [box('#model-controls').height, box('#stage .stage-controls').height, box('#evidence-selector').height,
+        box('#model-controls').top - box('#evidence-selector').top, box('#model-zoom-in').height - tab.getBoundingClientRect().height];
+      tab.remove();
+      return result;
+    });
+    assert.deepEqual(bars, [36, 36, 36, 0, 0], 'both toolbars match the layer tabs and the top edges align');
     const toggle = page.getByRole('button', { name: 'Support', exact: true });
     const hiddenSupports = await canvasImage(page);
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false');

@@ -18,7 +18,8 @@ letterbox. The notice sits directly below the viewer. The side column holds the
 **3D preview** card and the selected-layer card, whose left part is the always-visible **Live
 chamber** camera, flush with the card's edges and as tall as the card, with
 the layer's verdict on its right. The 3D stage fills the space above the
-selected layer and uses a 4:3 aspect ratio on phones. Where the side
+selected layer and uses a 4:3 aspect ratio on phones. The 3D toolbar, layer
+tabs and layer zoom bar share a 36 px height with 28 px controls. Where the side
 column is too narrow for the verdict and the camera side by side (under
 `--side-stack-below`, 576 px -- it depends on the screen's height as well as
 its width, so `review.js` measures it), the selected-layer card spans the page

@@ -446,6 +446,9 @@ body.chamber-lightbox-active { overflow: hidden; }
    verdict and its camera side by side (the two flex bases below, the gap and
    the card's padding); review.js marks the grid .is-narrow-side under it. */
 .selected-grid {
+  --view-button-height: 28px;
+  --view-bar-padding: 3px;
+  --view-bar-inset: 7px;
   --stage-height: min(64vh, 700px);
   --side-min: 360px;
   --side-stack-below: 576px;
@@ -481,8 +484,8 @@ body.chamber-lightbox-active { overflow: hidden; }
 .evidence-selector {
   display: flex;
   gap: 2px;
-  margin: 7px 7px 4px;
-  padding: 3px;
+  margin: var(--view-bar-inset) var(--view-bar-inset) 4px;
+  padding: var(--view-bar-padding);
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel-3);
@@ -501,7 +504,7 @@ body.chamber-lightbox-active { overflow: hidden; }
 .evidence-selector button {
   flex: 1 1 0;
   min-width: 82px;
-  min-height: 28px;
+  min-height: var(--view-button-height);
   padding: 5px 10px;
   border: 0;
   border-radius: 6px;
@@ -723,13 +726,13 @@ body.chamber-lightbox-active { overflow: hidden; }
 
 .stage-controls {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  right: var(--view-bar-inset);
+  bottom: var(--view-bar-inset);
   display: flex;
   gap: 2px;
-  padding: 2px;
+  padding: var(--view-bar-padding);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--overlay-control);
   backdrop-filter: blur(6px);
   opacity: .55;
@@ -744,7 +747,7 @@ body.chamber-lightbox-active { overflow: hidden; }
 
 .stage-controls button {
   min-width: 30px;
-  height: 26px;
+  height: var(--view-button-height);
   padding: 0 6px;
   border: 0;
   border-radius: 5px;
@@ -1266,7 +1269,7 @@ dd { max-width: 190px; margin: 0; overflow-wrap: anywhere; text-align: right; fo
 .model-stage .model-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .model-stage:not([data-state="ready"]) .model-canvas { display: none; }
 .model-stage[data-state="ready"] .model-empty { display: none; }
-.model-controls { z-index: 1; top: 8px; bottom: auto; }
+.model-controls { z-index: 1; top: var(--view-bar-inset); bottom: auto; }
 .model-controls svg { display: block; width: 14px; height: 14px; margin: auto; }
 .model-controls button:not(#model-pan) svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .model-controls button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--panel-2); color: var(--accent); }

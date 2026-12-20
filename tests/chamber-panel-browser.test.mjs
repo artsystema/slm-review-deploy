@@ -65,13 +65,13 @@ test('chamber and build rail layouts work across widths; chamber access follows 
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
       const panel = page.locator('#chamber-live');
       const frame = page.locator('#chamber-live-player');
-      const viewer = page.locator('.viewer-card');
-      const details = page.locator('.evidence-card');
-      const chamberBox = await panel.boundingBox();
-      const viewerBox = await viewer.boundingBox();
-      const detailsBox = await details.boundingBox();
-      const modelBox = await page.locator('#model-card').boundingBox();
-      const noticeBox = await page.locator('#notice').boundingBox();
+      // The loading status disappears as the player connects and redistributes
+      // the available height. Compare siblings from the same rendered frame.
+      await assertEventually(async () => assert.equal(await page.locator('#chamber-badge').getAttribute('data-state'), 'live'));
+      const [chamberBox, viewerBox, detailsBox, modelBox, noticeBox, verdictBox, stageBox] =
+        await page.evaluate(() => [
+          '#chamber-live', '.viewer-card', '.evidence-card', '#model-card', '#notice', '.evidence-main', '#stage',
+        ].map(selector => document.querySelector(selector).getBoundingClientRect().toJSON()));
       // The camera is the selected layer's card's first part wherever the page
       // is laid out: flush with the card's left and top edges, no frame or
       // margin of its own.
@@ -81,12 +81,10 @@ test('chamber and build rail layouts work across widths; chamber access follows 
       if (width > 760) {
         assert.ok(modelBox.x < viewerBox.x && Math.abs(modelBox.y - viewerBox.y) < 2, '3D preview and viewer start level, side by side');
         assert.ok(Math.abs(detailsBox.y - modelBox.y - modelBox.height - 10) < 1, `3D preview fills the space above the chamber at ${width} px`);
-        const verdictBox = await page.locator('.evidence-main').boundingBox();
         assert.ok(verdictBox.x >= chamberBox.x + chamberBox.width - 1 && Math.abs(verdictBox.y - chamberBox.y) < 1.5, 'the verdict beside the camera, on its right');
         assert.ok(Math.abs((chamberBox.y + chamberBox.height) - (detailsBox.y + detailsBox.height - 1)) < 1.5, 'the camera runs the card’s full height');
         assert.ok(noticeBox.y >= viewerBox.y + viewerBox.height && Math.abs(noticeBox.x - viewerBox.x) < 1, 'notice directly below the viewer');
         // The viewer's column is its stage's width at full height: no dark bands.
-        const stageBox = await page.locator('#stage').boundingBox();
         if (width >= 1280) {
           assert.ok(Math.abs(modelBox.x - detailsBox.x) < 1 && Math.abs(modelBox.width - detailsBox.width) < 1, 'side cards share one column');
           const bottoms = [noticeBox.y + noticeBox.height, detailsBox.y + detailsBox.height];
@@ -105,7 +103,6 @@ test('chamber and build rail layouts work across widths; chamber access follows 
         // then the counts, the frame, and the 3D preview last.
         assert.ok(detailsBox.y < viewerBox.y && viewerBox.y + viewerBox.height <= noticeBox.y && noticeBox.y < modelBox.y, 'phone cards stack: layer with camera, frame, notice, 3D preview');
         assert.ok(chamberBox.y < 140, `the camera is the first thing on a phone: ${chamberBox.y}`);
-        const verdictBox = await page.locator('.evidence-main').boundingBox();
         assert.ok(verdictBox.y >= chamberBox.y + chamberBox.height - 1, 'a phone puts the camera across the top, the verdict under it');
         assert.ok(Math.abs(chamberBox.width - (detailsBox.width - 2)) < 1.5, 'the camera spans the card on a phone');
       }
